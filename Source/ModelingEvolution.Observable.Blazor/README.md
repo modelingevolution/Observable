@@ -1,6 +1,35 @@
 # Minimal MVVM for Blazor
 - Observable
 - ObservableForEach
+## ObservableForEach: virtualized mode (`Mode`)
+
+For a long list (hundreds to thousands of rows) render only the rows near the scroll viewport:
+
+```razor
+<div style="height: 600px; overflow-y: auto">
+    <ObservableForEach ItemSource="@Vm.Blocks" Mode="ObservableForEachMode.Virtualized" ItemSize="40"
+                       Key="@(b => b.Id)" IsNotifyPropertyChangedEnabled="true">
+        <BlockRow Model="@context" />
+    </ObservableForEach>
+</div>
+```
+
+- `Mode="ObservableForEachMode.All"` (the default) renders every item, exactly as before.
+- `Virtualized` uses ASP.NET Core's own `Virtualize<TItem>`; no script of this library is involved.
+  Each row is wrapped as in `All` (`Observable` per item, `Key` respected), so an item's property
+  change redraws only that row.
+- `ItemSize`: the row height in pixels (Virtualize's default, 50, when not set). Virtualize measures
+  the real rows after the first render; a close value avoids a jump on the first scroll.
+- The list needs a scroll container: an ancestor with a fixed height and `overflow-y: auto` (or the page).
+  Virtualize sizes the spacers from the average row height, so rows of about equal height scroll best.
+- Every `CollectionChanged` of the source reloads the visible window (Replace, Add, Remove, Move,
+  Reset), on whatever thread the source changed. The window is read by the same tolerant index walk as
+  `All`, so a source changed by another thread mid-render never throws; a stale read is corrected by
+  the notification that follows.
+- `Filter` is honoured; the scroll height counts only the matching items.
+- `EmptyContent` behaves as in `All` (shown when the source has no items).
+- Virtualize renders at most 100 rows (plus 3 overscan above and below) however tall the viewport.
+
 ## ObservableForEach: keeping item identity (`Key`)
 
 By default `ObservableForEach` renders its loop body unkeyed, so Blazor matches items by

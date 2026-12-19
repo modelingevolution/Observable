@@ -1,4 +1,5 @@
 ﻿@using System.Collections.Specialized
+@using Microsoft.AspNetCore.Components.Web.Virtualization
 
 @typeparam TItem
 @implements IDisposable
@@ -6,6 +7,32 @@
 @if (ItemSource.Count == 0 && EmptyContent != null)
 {
     @EmptyContent
+}
+else if (Mode == ObservableForEachMode.Virtualized)
+{
+    @* Virtualize invokes the item template straight into its own region, so the @key below is set
+       among sibling items exactly as in the loops of the All mode. *@
+    <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" ItemSize="ItemSize" Context="item">
+        @if (IsNotifyPropertyChangedEnabled)
+        {
+            if (Key is null)
+            {
+                <Observable Source="@item">  @ChildContent(item) </Observable>
+            }
+            else
+            {
+                <Observable @key="Key(item)" Source="@item">  @ChildContent(item) </Observable>
+            }
+        }
+        else if (Key is null)
+        {
+            @ChildContent(item)
+        }
+        else
+        {
+            <KeyedItem @key="Key(item)">@ChildContent(item)</KeyedItem>
+        }
+    </Virtualize>
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
@@ -39,7 +66,22 @@ else
 @code {
 
     private IReadOnlyList<TItem> _itemSource = default!;
+    private Virtualize<TItem>? _virtualize;
     private bool _disposed;
+
+    /// <summary>
+    /// <see cref="ObservableForEachMode.All"/> (default) renders every item;
+    /// <see cref="ObservableForEachMode.Virtualized"/> renders only the items near the scroll viewport.
+    /// </summary>
+    [Parameter]
+    public ObservableForEachMode Mode { get; set; } = ObservableForEachMode.All;
+
+    /// <summary>
+    /// Virtualized mode only: the height of one item in pixels, passed to <c>Virtualize.ItemSize</c>.
+    /// The default is Virtualize's own default (50).
+    /// </summary>
+    [Parameter]
+    public float ItemSize { get; set; } = 50f;
 
     [Parameter]
     public RenderFragment<TItem> ChildContent { get; set; } = default!;
@@ -110,7 +152,37 @@ else
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_disposed) return;
-        _ = InvokeAsync(StateHasChanged);
+        if (Mode == ObservableForEachMode.Virtualized)
+            _ = InvokeAsync(RefreshWindowAsync);
+        else
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    // Virtualize does not watch the source behind an ItemsProvider: it asks again only when told to.
+    // RefreshDataAsync reloads the window without rendering; StateHasChanged renders it (and switches
+    // to EmptyContent when the source became empty).
+    private async Task RefreshWindowAsync()
+    {
+        if (_virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+        StateHasChanged();
+    }
+
+    // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
+    // source may be changed by another thread while this runs, and a plain enumeration would throw.
+    // Virtualize's own Items mode enumerates the collection with Skip/Take, which is why a provider is used.
+    // The window is copied to a list because Virtualize enumerates the result later, while rendering.
+    private ValueTask<ItemsProviderResult<TItem>> ProvideWindow(ItemsProviderRequest request)
+    {
+        var window = new List<TItem>(request.Count);
+        var total = 0;
+        foreach (var item in ItemSource.For(Filter))
+        {
+            if (total >= request.StartIndex && window.Count < request.Count)
+                window.Add(item);
+            total++;
+        }
+        return ValueTask.FromResult(new ItemsProviderResult<TItem>(window, total));
     }
 
     // The component subscribes to the source's CollectionChanged in the ItemSource setter. Without this Dispose,
