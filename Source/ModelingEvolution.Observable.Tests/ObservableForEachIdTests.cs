@@ -11,8 +11,11 @@ public interface IIdentifiedCard
     string Id { get; }
 }
 
+/// <summary>An interface item type that inherits <c>Id</c> from its parent interface.</summary>
+public interface IChildCard : IIdentifiedCard;
+
 /// <summary>A card with a public <c>Id</c>: ObservableForEach keys its rows by it without a <c>Key</c>.</summary>
-public class IdCard(string name, string text) : CardModel(name, text), IIdentifiedCard
+public class IdCard(string name, string text) : CardModel(name, text), IChildCard
 {
     public string Id => Name;
 }
@@ -225,6 +228,17 @@ public class ObservableForEachIdTests
 
     [Theory]
     [MemberData(nameof(Branches))]
+    public void ItemTypeIsAnInterfaceInheritingId_KeyedById(bool inpc)
+    {
+        using var ctx = new BunitContext();
+        var source = Cards<IChildCard>(5, i => new IdCard($"m{i}", $"message {i}"));
+        var cut = RenderList(ctx, source, inpc);
+
+        InsertInMiddle_KeepsInstances(cut, source, new IdCard("mX", "inserted"), "mX");
+    }
+
+    [Theory]
+    [MemberData(nameof(Branches))]
     public void ItemTypeIsABaseTypeDeclaringId_KeyedByItsId(bool inpc)
     {
         // The items are RenumberedCards with one int Id (7) each; the list's item type IdCard reads the string Id.
@@ -246,5 +260,119 @@ public class ObservableForEachIdTests
         var cut = RenderList(ctx, source, inpc);
 
         InsertInMiddle_KeepsInstances(cut, source, new NumberedCard("mX", "inserted", new CardNumber(99)), "mX");
+    }
+
+    // The same item read twice in one walk (owner 2026-12-19, "1. Skip"): an insert or a remove by another
+    // thread shifts the list under the index walk, which then reads one item twice. Keyed, it is drawn once.
+
+    /// <summary>A source whose contents a test swaps, to hand the walk the same item twice.</summary>
+    private sealed class SwappableList<T>(List<T> items) : IReadOnlyList<T>
+    {
+        public List<T> Items { get; set; } = items;
+        public T this[int index] => Items[index];
+        public int Count => Items.Count;
+        public IEnumerator<T> GetEnumerator() => Items.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>Renders again and, in Virtualized, reads the window again: a new Filter does both.</summary>
+    private static void RenderAgain<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
+    {
+        var pass = new object();
+        cut.Render(ps => ps.Add(p => p.Filter, _ => pass is not null));
+    }
+
+    public static TheoryData<ObservableForEachMode, bool> ModesAndBranches => new()
+    {
+        { ObservableForEachMode.All, true }, { ObservableForEachMode.All, false },
+        { ObservableForEachMode.Virtualized, true }, { ObservableForEachMode.Virtualized, false }
+    };
+
+    [Theory]
+    [MemberData(nameof(ModesAndBranches))]
+    public void SameItemTwiceInOneWalk_Keyed_IsDrawnOnce(ObservableForEachMode mode, bool inpc)
+    {
+        using var ctx = new BunitContext();
+        IdCard a = new("a", "a"), b = new("b", "b"), c = new("c", "c");
+        var source = new SwappableList<IdCard>([a, b, c]);
+        var cut = RenderList(ctx, source, inpc, mode);
+
+        source.Items = [a, b, b, c];
+        RenderAgain(cut);
+
+        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse();
+        Names(cut).Should().Equal("a", "b", "c");
+    }
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void SameItemTwiceInOneWalk_Unkeyed_IsDrawnTwice_AsBefore(bool inpc)
+    {
+        using var ctx = new BunitContext();
+        CardModel a = new("a", "a"), b = new("b", "b"), c = new("c", "c");
+        var source = new SwappableList<CardModel>([a, b, c]);
+        var cut = RenderList(ctx, source, inpc);
+
+        source.Items = [a, b, b, c];
+        RenderAgain(cut);
+
+        Names(cut).Should().Equal("a", "b", "b", "c");
+    }
+
+    public static TheoryData<ObservableForEachMode, bool, bool> WriterCases => new()
+    {
+        // (mode, the library's collection, inpc)
+        { ObservableForEachMode.All, false, false }, { ObservableForEachMode.All, true, false },
+        { ObservableForEachMode.All, false, true }, { ObservableForEachMode.All, true, true },
+        { ObservableForEachMode.Virtualized, false, false }, { ObservableForEachMode.Virtualized, true, false },
+        { ObservableForEachMode.Virtualized, false, true }, { ObservableForEachMode.Virtualized, true, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(WriterCases))]
+    public void WriterInsertsAndRemoves_RowsKeyedById_NeverThrow_QuietRenderShowsTheSource(
+        ObservableForEachMode mode, bool libraryCollection, bool inpc)
+    {
+        // Measured by the PR #2 review: keyed by Id, 16 to 20 of 20 such runs threw a duplicate key.
+        const int Size = 40, Mutations = 3000;
+        using var ctx = new BunitContext();
+        IList<IdCard> source = libraryCollection
+            ? new ObservableCollection<IdCard>()
+            : new System.Collections.ObjectModel.ObservableCollection<IdCard>();
+        for (var i = 0; i < Size; i++) source.Add(new IdCard($"s{i}", "s"));
+        var cut = RenderList(ctx, (IReadOnlyList<IdCard>)source, inpc, mode);
+
+        // Every change renders (CollectionChanged), and the test thread renders as fast as it can meanwhile,
+        // so walks run while the writer shifts the list.
+        Exception? writerFailure = null;
+        var writer = new Thread(() =>
+        {
+            var random = new Random(1);
+            try
+            {
+                for (var n = 0; n < Mutations; n++)
+                {
+                    if (source.Count <= Size / 2 || (source.Count < Size * 2 && random.Next(2) == 0))
+                        source.Insert(random.Next(source.Count + 1), new IdCard($"w{n}", "w"));
+                    else
+                        source.RemoveAt(random.Next(source.Count));
+                    Thread.SpinWait(random.Next(200));
+                }
+            }
+            catch (Exception e) { writerFailure = e; }
+        });
+        writer.Start();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (writer.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(20))
+            RenderAgain(cut);
+        writer.Join();
+
+        writerFailure.Should().BeNull();
+        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
+            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.Message : "");
+
+        // Quiet: one more render shows exactly the source (at most 80 rows, all inside Virtualize's first window).
+        RenderAgain(cut);
+        cut.WaitForAssertion(() => Names(cut).Should().Equal(source.Select(m => m.Name)));
     }
 }
