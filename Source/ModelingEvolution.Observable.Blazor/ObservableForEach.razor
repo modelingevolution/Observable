@@ -36,7 +36,7 @@ else if (Mode == ObservableForEachMode.Virtualized)
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
-    @foreach (var i in ItemSource.For(Filter))
+    @foreach (var i in Rows())
     {
         if (_rowKey is null)
         {
@@ -50,7 +50,7 @@ else if (IsNotifyPropertyChangedEnabled)
 }
 else
 {
-    @foreach (var i in ItemSource.For(Filter))
+    @foreach (var i in Rows())
     {
         if (_rowKey is null)
         {
@@ -71,6 +71,7 @@ else
     private Predicate<TItem>? _shownFilter;
     private bool _disposed;
     private Func<TItem, object?>? _rowKey;       // Key, else the item's Id, else null: rows unkeyed
+    private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// <see cref="ObservableForEachMode.All"/> (default) renders every item;
@@ -118,8 +119,8 @@ else
     /// The returned keys MUST be unique among the items actually rendered (after <see cref="Filter"/>).
     /// Blazor throws <see cref="InvalidOperationException"/> ("more than one sibling has the same key
     /// value") if two rendered items produce equal keys (fail fast); the same holds for two items with
-    /// equal <c>Id</c>s. A writer that moves a keyed item by two set-index steps can show a duplicate for a
-    /// moment; replace the item with a new one, or use Move, instead. Keys are compared with
+    /// equal <c>Id</c>s. The same item (reference) read twice in one render, as a walk does while another
+    /// thread inserts or removes, is drawn once and does not throw. Keys are compared with
     /// <see cref="object.Equals(object, object)"/>. A <c>null</c> key or <c>Id</c> leaves that item unkeyed.
     /// </para>
     /// <para>
@@ -183,6 +184,25 @@ else
         StateHasChanged();
     }
 
+    // The rows of one render (All) or one window (Virtualized). The index walk (For) reads the same item twice
+    // when another thread inserts or removes ahead of it; keyed, that repeat is a duplicate @key and Blazor
+    // throws. So keyed rows draw an item reference once per walk (owner 2026-12-19, "1. Skip"); two different
+    // items with equal keys still throw. Unkeyed rows are walked as before. Value-type items have no reference
+    // identity and are walked as before too.
+    private IEnumerable<TItem> Rows()
+    {
+        var rows = ItemSource.For(Filter);
+        return _rowKey is null || typeof(TItem).IsValueType ? rows : EachReferenceOnce(rows);
+    }
+
+    private IEnumerable<TItem> EachReferenceOnce(IEnumerable<TItem> rows)
+    {
+        _drawn.Clear();
+        foreach (var item in rows)
+            if (item is null || _drawn.Add(item))
+                yield return item;
+    }
+
     // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
     // source may be changed by another thread while this runs, and a plain enumeration would throw.
     // Virtualize's own Items mode enumerates the collection with Skip/Take, which is why a provider is used.
@@ -191,7 +211,7 @@ else
     {
         var window = new List<TItem>(request.Count);
         var total = 0;
-        foreach (var item in ItemSource.For(Filter))
+        foreach (var item in Rows())
         {
             if (total >= request.StartIndex && window.Count < request.Count)
                 window.Add(item);

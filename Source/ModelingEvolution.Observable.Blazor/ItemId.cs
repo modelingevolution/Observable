@@ -32,15 +32,16 @@ internal static class ItemId<TItem>
     }
 
     // The most-derived declaration: a type that hides an inherited Id with `new` declares two, and
-    // GetProperty("Id") would throw AmbiguousMatchException.
+    // GetProperty("Id") would throw AmbiguousMatchException. An interface inherits nothing through
+    // BaseType, so its parent interfaces are searched after it.
     private static PropertyInfo? FindId(Type type)
     {
+        const BindingFlags declared = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         for (var declaring = type; declaring is not null; declaring = declaring.BaseType)
-        {
-            var id = declaring.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-            if (id?.GetMethod is { IsPublic: true } && id.GetIndexParameters().Length == 0)
+            if (declaring.GetProperty("Id", declared) is { } id)
                 return id;
-        }
-        return null;
+        return type.IsInterface
+            ? type.GetInterfaces().Select(parent => parent.GetProperty("Id", declared)).FirstOrDefault(id => id is not null)
+            : null;
     }
 }
