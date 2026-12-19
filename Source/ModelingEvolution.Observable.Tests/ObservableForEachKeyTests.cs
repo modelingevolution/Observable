@@ -1,4 +1,3 @@
-using AngleSharp.Dom;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -9,8 +8,8 @@ namespace ModelingEvolution.Observable.Tests;
 /// <summary>
 /// Identity of rendered items across collection changes.
 ///
-/// The defect: ObservableForEach renders its loop body unkeyed, so Blazor diffs the items
-/// POSITIONALLY. When a sliding window drops N items off the front and appends N at the back,
+/// Without a key (no Key, and an item type with no Id, as <see cref="CardModel"/>) ObservableForEach
+/// renders its loop body unkeyed, so Blazor diffs the items POSITIONALLY. When a sliding window drops N items off the front and appends N at the back,
 /// every surviving item lands at a new index, so every component instance is recycled onto a
 /// DIFFERENT item instead of being matched to the item it belongs to. In a browser this is what
 /// tears down and rebuilds the whole list (selection lost, focus dropped to BODY).
