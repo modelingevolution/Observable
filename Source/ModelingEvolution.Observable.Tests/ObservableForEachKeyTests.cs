@@ -325,26 +325,37 @@ public class ObservableForEachKeyTests
     private static string StripInstanceIds(string markup)
         => System.Text.RegularExpressions.Regex.Replace(markup, @"data-instance=""\d+""", @"data-instance=""#""");
 
-    // ---------- Duplicate keys: the first row with a key is rendered, later ones are skipped ----------
+    // ---------- Duplicate keys: documented, tested fact ----------
 
     [Theory]
     [MemberData(nameof(Branches))]
-    public void DuplicateKeys_RenderTheFirstRowOnly(bool inpc)
+    public void DuplicateKeys_Throw(bool inpc)
     {
-        // The source is changed on another thread than the renderer's; a swap made as two set-index steps
-        // holds one item twice for a moment. Rendering both would throw "more than one sibling has the same
-        // key" and end a Blazor Server circuit, so the later row is skipped until the next change.
         using var ctx = new BunitContext();
         var source = new ObservableCollection<CardModel>
         {
             new("dup", "a"),
-            new("other", "o"),
             new("dup", "b"),
         };
 
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var act = () => RenderList(ctx, source, inpc, key: m => m.Id);
 
-        cut.FindAll("div.card").Select(e => e.TextContent).Should().Equal("a", "o");
+        var ex = act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*more than one sibling*same key*",
+                "Blazor refuses duplicate sibling keys — Key must be unique among the rendered items")
+            .Which;
+
+        // The README quotes these component names verbatim, because the exception names a type the
+        // consumer never wrote and they would otherwise search for a string that never appears.
+        // Bind the doc to the runtime: if Blazor or a rename ever changes them, this fails instead
+        // of the README going quietly stale.
+        var expectedComponent = inpc
+            ? "ModelingEvolution.Observable.Blazor.Observable`1[ModelingEvolution.Observable.Tests.CardModel]"
+            : "ModelingEvolution.Observable.Blazor.KeyedItem";
+        ex.Message.Should().Contain(expectedComponent,
+            "README.md quotes this exact component name in the 'Duplicate keys' section");
+        ex.Message.Should().Contain("'dup'",
+            "README.md tells the reader the quoted key value identifies the collision");
     }
 
     // ---------- Subscription behaviour is unchanged by Key ----------

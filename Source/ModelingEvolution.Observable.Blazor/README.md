@@ -22,8 +22,8 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
   Virtualize sizes the spacers from the average row height, so rows of about equal height scroll best.
 - Every `CollectionChanged` of the source reloads the visible window, and so does a new `ItemSource`
   or `Filter`. Tested from a thread other than the renderer's: Replace (`list[i] = x`), Add, Remove,
-  Move, and 3000 mixed changes (with `Key`, including swaps as two set-index steps) during scrolling,
-  without an exception and with the right rows once the changes stop. The window is read by the same
+  Move, and 3000 mixed changes during scrolling, without an exception and with the right rows once
+  the changes stop. The window is read by the same
   tolerant index walk as `All`; a stale read is corrected by the notification that follows.
 - `Filter` is honoured; the scroll height counts only the matching items.
 - `EmptyContent` behaves as in `All` (shown when the source has no items).
@@ -48,7 +48,7 @@ Set `Key` to match items by **identity** instead:
 - Survivors keep their component instance and DOM nodes across inserts, removals, moves, a snapshot
   swap and a filter change; only items that actually entered or left are created or disposed.
 - The keys **must be unique among the rendered items** (after `Filter`) — see
-  [Duplicate keys](#duplicate-keys-the-first-row-is-rendered-later-ones-are-skipped) below.
+  [Duplicate keys](#duplicate-keys-an-error-naming-a-type-you-never-wrote) below.
 - Leaving `Key` unset renders exactly as before.
 - Cost: see [What keying costs](#what-keying-costs) — free in the notify branch, not free in the
   plain one.
@@ -56,19 +56,33 @@ Set `Key` to match items by **identity** instead:
   emitted inside a render-tree region, and Blazor only matches keys among direct siblings, so such a
   key never matches across a positional shift. The key has to be applied by `ObservableForEach`.
 
-### Duplicate keys: the first row is rendered, later ones are skipped
+### Duplicate keys: an error naming a type you never wrote
 
-If two rows of one render produce the same key, only the first is rendered; the later one is skipped
-(Blazor would otherwise throw "More than one sibling … has the same key value", which ends a Blazor
-Server circuit). This covers a source changed on another thread: a swap made as two set-index steps
-holds one item twice for a moment, and the notification of the second step redraws the skipped row.
-A `null` key leaves the row unkeyed and is never skipped.
+If two rendered items produce the same key, Blazor throws `InvalidOperationException`, and the
+message names a component from **this library** rather than anything in your code:
 
-So a `Key` that is not unique does not throw; it **hides rows**:
+```
+More than one sibling of component 'ModelingEvolution.Observable.Blazor.KeyedItem'
+has the same key value, 'dup'. Key values must be unique.
+```
+
+```
+More than one sibling of component
+'ModelingEvolution.Observable.Blazor.Observable`1[YourApp.RowVm]'
+has the same key value, 'dup'. Key values must be unique.
+```
+
+(The first is the plain branch, the second the `IsNotifyPropertyChangedEnabled` branch.) **It is not
+a bug in the library.** It means two items in *your* `ItemSource` returned equal values from your
+`Key`, and the quoted key value tells you which. It fails fast in both modes (`All` and
+`Virtualized`).
+
+A writer that moves a keyed item by two set-index steps (`list[i] = b; list[j] = a;`) can show a
+duplicate for a moment; replace the item with a new one, or use `Move`, instead.
 
 Picking a key for rows that are records or structs: `record` types have **value** equality, so
 `Key="@(r => r)"` — or any key built only from the displayed fields — makes two rows that happen to
-hold the same data collide, and a row silently disappears. Key on something
+hold the same data collide, and a screen that renders fine today starts throwing. Key on something
 guaranteed unique per row instead:
 
 ```razor
@@ -82,7 +96,7 @@ guaranteed unique per row instead:
 <ObservableForEach ItemSource="@Vm.Lines" Key="@(l => l.Amount)"> ... </ObservableForEach>
 ```
 
-If your rows genuinely have no unique identity, leave `Key` unset — unkeyed rendering skips nothing.
+If your rows genuinely have no unique identity, leave `Key` unset — unkeyed rendering never throws.
 
 ### Do not refresh by clearing in place
 

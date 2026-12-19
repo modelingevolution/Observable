@@ -255,37 +255,31 @@ public class ObservableForEachVirtualizedTests
     }
 
     /// <summary>
-    /// The owner's swap (2026-12-19): two set-index steps. The test makes them on the test thread, outside
-    /// the renderer's dispatcher, so each step's notification renders before the next step, as it can when
-    /// a read model changes on another thread. Between them the moved item is in the collection twice; a
-    /// render there must not throw
-    /// "more than one sibling has the same key", because in Blazor Server that kills the circuit and no
-    /// later change could correct the screen.
+    /// Fail fast, as in the All mode (owner 2026-12-19: "throw as before - fail fast"): two items with one
+    /// key in the window throw Blazor's duplicate-key InvalidOperationException.
     /// </summary>
     [Theory]
-    [MemberData(nameof(ModesAndShapes))]
-    public void SwapByTwoSetIndexSteps_WithKey_NeverThrows_AndShowsTheSwap(ObservableForEachMode mode, bool inpc)
+    [MemberData(nameof(Branches))]
+    public void DuplicateKeys_InTheWindow_Throw(bool inpc)
     {
         using var ctx = new BunitContext();
-        var source = Items(mode == ObservableForEachMode.All ? WindowSize : 1000);
-        var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
-            .Add(p => p.ItemSource, source)
-            .Add(p => p.Mode, mode)
-            .Add(p => p.IsNotifyPropertyChangedEnabled, inpc)
-            .Add(p => p.Key, m => m.Id)
-            .Add(p => p.ChildContent, CardFragments.Plain));
-        if (mode == ObservableForEachMode.Virtualized) ScrollTo(ctx, cut, 0);
+        var source = new ObservableCollection<CardModel> { new("dup", "a"), new("dup", "b") };
 
-        var (m2, m6) = (source[2], source[6]);
-        source[2] = m6;   // m6 is now at 2 AND at 6: the render of this step sees a duplicate key
-        source[6] = m2;
+        // Measured: the window's FIRST fill (into Virtualize's empty item region) renders "dup,dup" without an
+        // exception: Blazor checks sibling keys when it diffs against earlier rows, and there are none.
+        // The next render of the window throws.
+        var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Id);
+        RenderedIds(cut).Should().Equal("dup", "dup");
+        var act = () =>
+        {
+            ScrollTo(ctx, cut, 0);   // the browser reports the viewport; Virtualize re-renders the window
+            if (ctx.Renderer.UnhandledException.IsCompleted) throw ctx.Renderer.UnhandledException.Result;
+        };
 
-        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
-            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.Message : "");
-        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
-        RenderedIds(cut)[2].Should().Be("m6");
-        RenderedIds(cut)[6].Should().Be("m2");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*more than one sibling*same key*'dup'*");
     }
+
+    public static TheoryData<bool> Branches => new() { true, false };
 
     [Fact]
     public void EmptyContent_ShownWhenSourceEmpties_ItemsBackWhenRefilled()
@@ -323,6 +317,9 @@ public class ObservableForEachVirtualizedTests
     [Fact]
     public void SourceMutatedByAnotherThread_DuringManyRefreshes_NeverThrows()
     {
+        // No Key here: a keyed item moved by two set-index steps and read half-way is a duplicate key, and
+        // a duplicate key throws by the owner's fail-fast rule (2026-12-19). This test is about the source
+        // changing under the window, not about keys.
         // System.Collections.ObjectModel.ObservableCollection is NOT safe to read while another thread
         // writes: its indexer throws ArgumentOutOfRangeException when the list shrank after Count was read,
         // and an item slot may be read mid-shift. This is the hostile source the tolerant walk is for.
@@ -342,7 +339,6 @@ public class ObservableForEachVirtualizedTests
             .Add(p => p.ItemSource, source)
             .Add(p => p.Mode, ObservableForEachMode.Virtualized)
             .Add(p => p.IsNotifyPropertyChangedEnabled, false)
-            .Add(p => p.Key, m => m?.Id)
             .Add(p => p.ChildContent, nullTolerant));
 
         // A burst of 3000 changes. Every change queues one refresh on the renderer (as in the All mode,
@@ -358,17 +354,8 @@ public class ObservableForEachVirtualizedTests
             {
                 while (writerMutations < Burst)
                 {
-                    switch (random.Next(6))
+                    switch (random.Next(5))
                     {
-                        case 5:   // the owner's swap: two set-index steps
-                            if (source.Count > 1)
-                            {
-                                int i = random.Next(source.Count), j = random.Next(source.Count);
-                                var (x, y) = (source[i], source[j]);
-                                source[i] = y;
-                                source[j] = x;
-                            }
-                            break;
                         case 3:
                         case 4: if (source.Count > 0) source[random.Next(source.Count)] = new CardModel($"w{writerMutations}", "w"); break;
                         case 0: source.Insert(random.Next(source.Count + 1), new CardModel($"w{writerMutations}", "w")); break;
