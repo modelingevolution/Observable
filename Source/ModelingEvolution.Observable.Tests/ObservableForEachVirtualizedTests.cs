@@ -83,10 +83,10 @@ public class ObservableForEachVirtualizedTests
         RenderedIds(cut).Should().HaveCount(100 + 2 * OverscanCount);
 
         ScrollTo(ctx, cut, 0);
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
 
         ScrollTo(ctx, cut, 500);
-        RenderedIds(cut).Should().Equal(source.Skip(500).Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Skip(500).Take(WindowSize).Select(m => m.Name));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class ObservableForEachVirtualizedTests
         {
             builder.OpenElement(0, "div");
             builder.AddAttribute(1, "class", "card");
-            builder.AddAttribute(2, "data-id", Model.Id);
+            builder.AddAttribute(2, "data-id", Model.Name);
             builder.AddAttribute(3, "data-renders", ++_renders);
             builder.AddContent(4, Model.Text);
             builder.CloseElement();
@@ -151,12 +151,12 @@ public class ObservableForEachVirtualizedTests
     {
         using var ctx = new BunitContext();
         var source = Items(1000);
-        var cut = RenderVirtualized(ctx, source, inpc, key: keyed ? m => m.Id : null);
+        var cut = RenderVirtualized(ctx, source, inpc, key: keyed ? m => m.Name : null);
         ScrollTo(ctx, cut, 0);
 
         // The test thread is not the renderer's: the source changes on another thread, as a read model does.
         void Expect() => cut.WaitForAssertion(() =>
-            RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
+            RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name)));
 
         source.Insert(0, new CardModel("new", "inserted"));
         Expect();
@@ -191,7 +191,7 @@ public class ObservableForEachVirtualizedTests
             .Add(p => p.ItemSource, source)
             .Add(p => p.Mode, mode)
             .Add(p => p.IsNotifyPropertyChangedEnabled, inpc)
-            .Add(p => p.Key, m => m.Id)
+            .Add(p => p.Key, m => m.Name)
             .Add(p => p.ChildContent, CardFragments.Plain));
         if (mode == ObservableForEachMode.Virtualized) ScrollTo(ctx, cut, 0);
 
@@ -200,7 +200,7 @@ public class ObservableForEachVirtualizedTests
         source[4] = new CardModel("r4", "replaced");
 
         cut.WaitForAssertion(() => RenderedIds(cut)[4].Should().Be("r4"));
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
         var after = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
         before.Keys.Where(id => id != "m4").Should().OnlyContain(id => after[id] == before[id],
             "a keyed row that was not replaced keeps its component instance");
@@ -215,7 +215,7 @@ public class ObservableForEachVirtualizedTests
         ScrollTo(ctx, cut, 0);
         RenderedIds(cut).Should().HaveCount(16);
 
-        cut.Render(ps => ps.Add(p => p.Filter, m => m.Id == "m3"));
+        cut.Render(ps => ps.Add(p => p.Filter, m => m.Name == "m3"));
 
         RenderedIds(cut).Should().Equal("m3");
     }
@@ -236,7 +236,7 @@ public class ObservableForEachVirtualizedTests
         cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
 
         reads.Should().Be(before, "nothing the window depends on changed");
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public class ObservableForEachVirtualizedTests
 
         cut.Render(ps => ps.Add(p => p.ItemSource, b));
 
-        RenderedIds(cut).Should().Equal(b.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(b.Take(WindowSize).Select(m => m.Name));
     }
 
     /// <summary>
@@ -268,7 +268,7 @@ public class ObservableForEachVirtualizedTests
         // Measured: the window's FIRST fill (into Virtualize's empty item region) renders "dup,dup" without an
         // exception: Blazor checks sibling keys when it diffs against earlier rows, and there are none.
         // The next render of the window throws.
-        var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Name);
         RenderedIds(cut).Should().Equal("dup", "dup");
         var act = () =>
         {
@@ -303,7 +303,7 @@ public class ObservableForEachVirtualizedTests
     {
         using var ctx = new BunitContext();
         var source = Items(1000);
-        var cut = RenderVirtualized(ctx, source, filter: m => int.Parse(m.Id[1..]) % 2 == 0);
+        var cut = RenderVirtualized(ctx, source, filter: m => int.Parse(m.Name[1..]) % 2 == 0);
 
         ScrollTo(ctx, cut, 0);
         RenderedIds(cut).Should().Equal(Enumerable.Range(0, WindowSize).Select(i => $"m{2 * i}"));
@@ -331,8 +331,8 @@ public class ObservableForEachVirtualizedTests
         {
             b.OpenElement(0, "div");
             b.AddAttribute(1, "class", "card");
-            b.AddAttribute(2, "data-id", item?.Id);
-            b.AddContent(3, item?.Id);
+            b.AddAttribute(2, "data-id", item?.Name);
+            b.AddContent(3, item?.Name);
             b.CloseElement();
         };
         var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
@@ -396,6 +396,6 @@ public class ObservableForEachVirtualizedTests
         // Quiet again: one more refresh shows exactly the source's window.
         source.Add(new CardModel("last", "last"));
         ScrollTo(ctx, cut, 0);
-        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
+        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name)));
     }
 }

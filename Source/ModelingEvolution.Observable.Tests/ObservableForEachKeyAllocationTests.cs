@@ -86,7 +86,7 @@ public class ObservableForEachKeyAllocationTests
 
     // Key selectors. The first two hand back a reference; the last two box a value type on every call.
     private static readonly Func<CardModel, object?> ReferenceKey = m => m;
-    private static readonly Func<CardModel, object?> StringKey = m => m.Id;
+    private static readonly Func<CardModel, object?> StringKey = m => m.Name;
     private static readonly Func<CardModel, object?> IntKey = m => m.Seq;
     private static readonly Func<CardModel, object?> TupleKey = m => (m.Seq, m.Seq);
     // The workaround someone will reach for to "avoid boxing": build a string key instead.
@@ -99,7 +99,7 @@ public class ObservableForEachKeyAllocationTests
     public void ValueTypeKeys_AllocateMoreThanReferenceKeys_PerReRender(bool inpc)
     {
         var reference = ReRender("reference key (the item)", inpc, ReferenceKey);
-        var str = ReRender("string key (m.Id)", inpc, StringKey);
+        var str = ReRender("string key (m.Name)", inpc, StringKey);
         var boxedInt = ReRender("int key (boxes)", inpc, IntKey);
         var boxedTuple = ReRender("(int,int) tuple key (boxes)", inpc, TupleKey);
         var unkeyed = ReRender("no key at all", inpc, null);
