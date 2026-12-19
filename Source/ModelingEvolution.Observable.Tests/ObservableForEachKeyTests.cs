@@ -18,6 +18,7 @@ namespace ModelingEvolution.Observable.Tests;
 /// A consumer cannot fix this from the outside: a @key placed inside ChildContent is proved
 /// ineffective by <see cref="ConsumerKeyInsideChildContent_DoesNotPreserveInstances"/>.
 /// </summary>
+[Collection(nameof(CardCounters))]
 public class ObservableForEachKeyTests
 {
     // ---------- helpers ----------

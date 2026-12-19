@@ -36,6 +36,7 @@ public sealed class NumberedCard(string name, string text, CardNumber id) : Card
 /// of a list whose item type has a public <c>Id</c> are keyed by it. Item types without <c>Id</c> are
 /// pinned unkeyed by <see cref="ObservableForEachKeyTests"/> (its <see cref="CardModel"/> has no <c>Id</c>).
 /// </summary>
+[Collection(nameof(CardCounters))]
 public class ObservableForEachIdTests
 {
     public static TheoryData<bool> Branches => ObservableForEachKeyTests.Branches;
@@ -149,11 +150,14 @@ public class ObservableForEachIdTests
         var cut = RenderList(ctx, source, inpc, ObservableForEachMode.Virtualized);
         Names(cut).Should().Equal("dup", "dup");
 
-        cut.InvokeAsync(() => source.Add(new IdCard("next", "c"))).GetAwaiter().GetResult();
+        var act = () =>
+        {
+            cut.InvokeAsync(() => source.Add(new IdCard("next", "c"))).GetAwaiter().GetResult();
+            cut.WaitForState(() => ctx.Renderer.UnhandledException.IsCompleted);   // rethrows the render's exception
+            throw ctx.Renderer.UnhandledException.Result;
+        };
 
-        cut.WaitForState(() => ctx.Renderer.UnhandledException.IsCompleted);
-        ctx.Renderer.UnhandledException.Result.Should().BeOfType<InvalidOperationException>()
-            .Which.Message.Should().Match("*more than one sibling*same key*'dup'*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*more than one sibling*same key*'dup'*");
     }
 
     // (e) a null Id leaves that row unkeyed, as a null Key result does

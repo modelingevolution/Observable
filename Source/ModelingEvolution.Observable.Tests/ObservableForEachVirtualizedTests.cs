@@ -14,6 +14,7 @@ namespace ModelingEvolution.Observable.Tests;
 /// these tests play the browser's part by calling the same JS-invokable callbacks Virtualize's script
 /// calls (<c>OnSpacerBeforeVisible</c> / <c>OnSpacerAfterVisible</c>) with a viewport of 500 px.
 /// </summary>
+[Collection(nameof(CardCounters))]
 public class ObservableForEachVirtualizedTests
 {
     private const float ItemHeight = 50f;          // Virtualize's default ItemSize
@@ -317,7 +318,7 @@ public class ObservableForEachVirtualizedTests
     [Fact]
     public void SourceMutatedByAnotherThread_DuringManyRefreshes_NeverThrows()
     {
-        // No Key here: a keyed item moved by two set-index steps and read half-way is a duplicate key, and
+        // No Key and no Id here (CardModel has none): a keyed item moved by two set-index steps and read half-way is a duplicate key, and
         // a duplicate key throws by the owner's fail-fast rule (2026-12-19). This test is about the source
         // changing under the window, not about keys.
         // System.Collections.ObjectModel.ObservableCollection is NOT safe to read while another thread

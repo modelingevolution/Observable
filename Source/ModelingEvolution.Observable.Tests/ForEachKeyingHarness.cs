@@ -97,6 +97,14 @@ public sealed class Card : ComponentBase, IDisposable
     }
 }
 
+/// <summary>
+/// The test classes that render <see cref="Card"/>s run one after another: <see cref="Card.TotalInitialized"/>
+/// and <see cref="Card.TotalDisposed"/> are static, so a Card rendered by a class running in parallel
+/// would be counted by a test that reset them.
+/// </summary>
+[CollectionDefinition(nameof(CardCounters))]
+public class CardCounters;
+
 /// <summary>Shapes of consumer ChildContent used across the keying tests.</summary>
 public static class CardFragments
 {
