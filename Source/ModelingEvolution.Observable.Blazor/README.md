@@ -45,9 +45,9 @@ When the item type has a public property named `Id`, the rows are keyed by it; n
 - An explicit `Key` wins over `Id`. An item type without `Id` and no `Key` renders unkeyed, as before.
 - A `null` `Id` leaves that row unkeyed. Two rows with equal `Id`s throw, as duplicate keys do
   (see [Duplicate keys](#duplicate-keys-an-error-naming-a-type-you-never-wrote)).
-- **Behaviour change in this version:** a list whose item type already has a public `Id` is keyed
-  without any change to its markup: its rows keep their component instance and DOM nodes when the
-  list changes, and a duplicate `Id` among the rendered rows now throws.
+- **Behaviour change in this version:** lists of items with an `Id` are keyed, without any change to
+  their markup; the same object read twice in one render (a concurrent insert or remove) is drawn
+  once; two different items with the same `Id` throw.
 
 ## ObservableForEach: keeping item identity (`Key`)
 
@@ -98,8 +98,10 @@ a bug in the library.** It means two items in *your* `ItemSource` returned equal
 `Key`, and the quoted key value tells you which. It fails fast in both modes (`All` and
 `Virtualized`).
 
-A writer that moves a keyed item by two set-index steps (`list[i] = b; list[j] = a;`) can show a
-duplicate for a moment; replace the item with a new one, or use `Move`, instead.
+The same object read twice in one render — the list is walked by index while another thread inserts
+or removes — is drawn once and does not throw. Value-type items have no identity of their own to tell
+such a repeat from a second equal item, so a keyed list of value-type items is walked as before and
+can throw there.
 
 Picking a key for rows that are records or structs: `record` types have **value** equality, so
 `Key="@(r => r)"` — or any key built only from the displayed fields — makes two rows that happen to
@@ -194,9 +196,6 @@ Practical guidance:
   few hundred rows it is noise; at thousands of rows re-rendering often, it is worth removing.
 - **The composite-tuple advice above still stands** — a `(int, int)` tuple boxes into the same 24
   bytes a plain `int` does, so a composite key costs no more than a simple one.
-- **Keying by `Id` costs what the same `Key` lambda costs.** A `record struct` `Id` boxes 24 B per
-  row per render, exactly as `Key="@(m => m.Id)"` does (measured: 0 B/row difference); a `string`
-  `Id` allocates nothing.
 - **Do not compose a string to dodge the box.** It allocates a fresh string per row per render — 2×
   to 3.7× the cost of the box it was meant to avoid. Accept the box, or key on something that is
   already a reference.
