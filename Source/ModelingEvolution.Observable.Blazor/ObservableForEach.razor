@@ -1,5 +1,5 @@
-﻿@using System.ComponentModel
-@using System.Collections.Specialized
+﻿@using System.Collections.Specialized
+@using Microsoft.AspNetCore.Components.Web.Virtualization
 
 @typeparam TItem
 @implements IDisposable
@@ -7,6 +7,32 @@
 @if (ItemSource.Count == 0 && EmptyContent != null)
 {
     @EmptyContent
+}
+else if (Mode == ObservableForEachMode.Virtualized)
+{
+    @* Virtualize invokes the item template straight into its own region, so the @key below is set
+       among sibling items exactly as in the loops of the All mode. *@
+    <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" Context="item">
+        @if (IsNotifyPropertyChangedEnabled)
+        {
+            if (Key is null)
+            {
+                <Observable Source="@item">  @ChildContent(item) </Observable>
+            }
+            else
+            {
+                <Observable @key="Key(item)" Source="@item">  @ChildContent(item) </Observable>
+            }
+        }
+        else if (Key is null)
+        {
+            @ChildContent(item)
+        }
+        else
+        {
+            <KeyedItem @key="Key(item)">@ChildContent(item)</KeyedItem>
+        }
+    </Virtualize>
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
@@ -36,13 +62,24 @@ else
         }
     }
 }
-    
+
 @code {
 
-    private IReadOnlyList<TItem> _itemSource;
+    private IReadOnlyList<TItem> _itemSource = default!;
+    private Virtualize<TItem>? _virtualize;
+    private IReadOnlyList<TItem>? _shownSource;   // Virtualized: the source and filter the window was read with
+    private Predicate<TItem>? _shownFilter;
+    private bool _disposed;
+
+    /// <summary>
+    /// <see cref="ObservableForEachMode.All"/> (default) renders every item;
+    /// <see cref="ObservableForEachMode.Virtualized"/> renders only the items near the scroll viewport.
+    /// </summary>
+    [Parameter]
+    public ObservableForEachMode Mode { get; set; } = ObservableForEachMode.All;
 
     [Parameter]
-    public RenderFragment<TItem> ChildContent { get; set; }
+    public RenderFragment<TItem> ChildContent { get; set; } = default!;
 
     [Parameter]
     public RenderFragment? EmptyContent { get; set; }
@@ -77,10 +114,11 @@ else
     /// <para>
     /// The returned keys MUST be unique among the items actually rendered (after <see cref="Filter"/>).
     /// Blazor throws <see cref="InvalidOperationException"/> ("more than one sibling has the same key
-    /// value") if two rendered items produce equal keys — which is why this is opt-in rather than
-    /// applied by default: a collection may legitimately hold the same instance, or equal value-type
-    /// items, twice. Keys are compared with <see cref="object.Equals(object, object)"/>. Returning
-    /// <c>null</c> for an item leaves that item unkeyed.
+    /// value") if two rendered items produce equal keys (fail fast) — which is why this is opt-in rather
+    /// than applied by default: a collection may legitimately hold the same instance, or equal value-type
+    /// items, twice. A writer that moves a keyed item by two set-index steps can show a duplicate for a
+    /// moment; replace the item with a new one, or use Move, instead. Keys are compared with
+    /// <see cref="object.Equals(object, object)"/>. Returning <c>null</c> for an item leaves that item unkeyed.
     /// </para>
     /// <para>
     /// When <c>Key</c> is <c>null</c> (the default) rendering is exactly as it always was — nothing
@@ -96,24 +134,66 @@ else
         get => _itemSource;
         set
         {
-            if (object.Equals(_itemSource, value)) return;
+            if (Equals(_itemSource, value)) return;
 
-            if (_itemSource != null && _itemSource is INotifyCollectionChanged npc)
-                npc.CollectionChanged -= OnCollectionChanged;
+            if (_itemSource is INotifyCollectionChanged previous)
+                previous.CollectionChanged -= OnCollectionChanged;
             _itemSource = value;
 
-            if (_itemSource != null && _itemSource is INotifyCollectionChanged npc2)
-                npc2.CollectionChanged += OnCollectionChanged;
+            if (_itemSource is INotifyCollectionChanged current)
+                current.CollectionChanged += OnCollectionChanged;
         }
     }
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_disposed) return;
-        _ = this.InvokeAsync(this.StateHasChanged);
+        if (Mode == ObservableForEachMode.Virtualized)
+            _ = InvokeAsync(RefreshWindowAsync);
+        else
+            _ = InvokeAsync(StateHasChanged);
     }
 
-    private bool _disposed;
+    // A new ItemSource or Filter changes the rows; Virtualize does not see that through its provider.
+    // Any other parameter set (a parent render passes a new ChildContent every time) leaves the window as it is.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Mode != ObservableForEachMode.Virtualized
+            || (ReferenceEquals(ItemSource, _shownSource) && Filter == _shownFilter))
+            return;
+        _shownSource = ItemSource;
+        _shownFilter = Filter;
+        if (_virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+    }
+
+    // Virtualize does not watch the source behind an ItemsProvider: it asks again only when told to.
+    // RefreshDataAsync reloads the window without rendering; StateHasChanged renders it (and switches
+    // to EmptyContent when the source became empty).
+    private async Task RefreshWindowAsync()
+    {
+        if (_disposed) return;
+        if (_virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+        StateHasChanged();
+    }
+
+    // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
+    // source may be changed by another thread while this runs, and a plain enumeration would throw.
+    // Virtualize's own Items mode enumerates the collection with Skip/Take, which is why a provider is used.
+    // The window is copied to a list because Virtualize enumerates the result later, while rendering.
+    private ValueTask<ItemsProviderResult<TItem>> ProvideWindow(ItemsProviderRequest request)
+    {
+        var window = new List<TItem>(request.Count);
+        var total = 0;
+        foreach (var item in ItemSource.For(Filter))
+        {
+            if (total >= request.StartIndex && window.Count < request.Count)
+                window.Add(item);
+            total++;
+        }
+        return ValueTask.FromResult(new ItemsProviderResult<TItem>(window, total));
+    }
 
     // The component subscribes to the source's CollectionChanged in the ItemSource setter. Without this Dispose,
     // binding a PROCESS-LIFETIME source (a singleton read model's collection) permanently roots the component's

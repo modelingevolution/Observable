@@ -1,6 +1,34 @@
 # Minimal MVVM for Blazor
 - Observable
 - ObservableForEach
+## ObservableForEach: virtualized mode (`Mode`)
+
+For a long list (hundreds to thousands of rows) render only the rows near the scroll viewport:
+
+```razor
+<div style="height: 600px; overflow-y: auto">
+    <ObservableForEach ItemSource="@Vm.Blocks" Mode="ObservableForEachMode.Virtualized"
+                       Key="@(b => b.Id)" IsNotifyPropertyChangedEnabled="true">
+        <BlockRow Model="@context" />
+    </ObservableForEach>
+</div>
+```
+
+- `Mode="ObservableForEachMode.All"` (the default) renders every item, exactly as before.
+- `Virtualized` uses ASP.NET Core's own `Virtualize<TItem>`; no script of this library is involved.
+  Each row is wrapped as in `All` (`Observable` per item, `Key` respected), so an item's property
+  change redraws only that row.
+- The list needs a scroll container: an ancestor with a fixed height and `overflow-y: auto` (or the page).
+  Virtualize sizes the spacers from the average row height, so rows of about equal height scroll best.
+- Every `CollectionChanged` of the source reloads the visible window, and so does a new `ItemSource`
+  or `Filter`. Tested from a thread other than the renderer's: Replace (`list[i] = x`), Add, Remove,
+  Move, and 3000 mixed changes during scrolling, without an exception and with the right rows once
+  the changes stop. The window is read by the same
+  tolerant index walk as `All`; a stale read is corrected by the notification that follows.
+- `Filter` is honoured; the scroll height counts only the matching items.
+- `EmptyContent` behaves as in `All` (shown when the source has no items).
+- Virtualize renders at most 100 rows (plus 3 overscan above and below) however tall the viewport.
+
 ## ObservableForEach: keeping item identity (`Key`)
 
 By default `ObservableForEach` renders its loop body unkeyed, so Blazor matches items by
@@ -46,7 +74,11 @@ has the same key value, 'dup'. Key values must be unique.
 
 (The first is the plain branch, the second the `IsNotifyPropertyChangedEnabled` branch.) **It is not
 a bug in the library.** It means two items in *your* `ItemSource` returned equal values from your
-`Key`, and the quoted key value tells you which.
+`Key`, and the quoted key value tells you which. It fails fast in both modes (`All` and
+`Virtualized`).
+
+A writer that moves a keyed item by two set-index steps (`list[i] = b; list[j] = a;`) can show a
+duplicate for a moment; replace the item with a new one, or use `Move`, instead.
 
 Picking a key for rows that are records or structs: `record` types have **value** equality, so
 `Key="@(r => r)"` — or any key built only from the displayed fields — makes two rows that happen to
