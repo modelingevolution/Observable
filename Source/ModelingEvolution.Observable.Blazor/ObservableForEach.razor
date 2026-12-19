@@ -195,12 +195,19 @@ else
         return _rowKey is null || typeof(TItem).IsValueType ? rows : EachReferenceOnce(rows);
     }
 
+    // Empty when a walk starts; emptied when it ends, so it holds no item of the last walk alive.
     private IEnumerable<TItem> EachReferenceOnce(IEnumerable<TItem> rows)
     {
-        _drawn.Clear();
-        foreach (var item in rows)
-            if (item is null || _drawn.Add(item))
-                yield return item;
+        try
+        {
+            foreach (var item in rows)
+                if (item is null || _drawn.Add(item))
+                    yield return item;
+        }
+        finally
+        {
+            _drawn.Clear();
+        }
     }
 
     // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
