@@ -71,6 +71,8 @@ else
 
     private IReadOnlyList<TItem> _itemSource = default!;
     private Virtualize<TItem>? _virtualize;
+    private IReadOnlyList<TItem>? _shownSource;   // Virtualized: the source and filter the window was read with
+    private Predicate<TItem>? _shownFilter;
     private bool _disposed;
 
     // Keys already produced in the render (All) or the window (Virtualized) being built. Rendering runs on
@@ -118,12 +120,13 @@ else
     /// parameter does.
     /// </para>
     /// <para>
-    /// The returned keys MUST be unique among the items actually rendered (after <see cref="Filter"/>).
-    /// Blazor throws <see cref="InvalidOperationException"/> ("more than one sibling has the same key
-    /// value") if two rendered items produce equal keys — which is why this is opt-in rather than
-    /// applied by default: a collection may legitimately hold the same instance, or equal value-type
-    /// items, twice. Keys are compared with <see cref="object.Equals(object, object)"/>. Returning
-    /// <c>null</c> for an item leaves that item unkeyed.
+    /// The keys should be unique among the items actually rendered (after <see cref="Filter"/>). The first
+    /// row with a key is drawn; a later row with the same key in the same render is skipped until the
+    /// next change (a swap made as two set-index steps holds one item twice for a moment, and rendering
+    /// both would end a Blazor Server circuit). So a key that is not unique hides rows — which is why this
+    /// is opt-in: a collection may legitimately hold the same instance, or equal value-type items, twice.
+    /// Keys are compared with <see cref="object.Equals(object, object)"/>. Returning <c>null</c> for an
+    /// item leaves that item unkeyed; it is never skipped.
     /// </para>
     /// <para>
     /// When <c>Key</c> is <c>null</c> (the default) rendering is exactly as it always was — nothing
@@ -166,9 +169,15 @@ else
     private bool IsFirstWithKey(object? key) => key is null || _producedKeys.Add(key);
 
     // A new ItemSource or Filter changes the rows; Virtualize does not see that through its provider.
+    // Any other parameter set (a parent render passes a new ChildContent every time) leaves the window as it is.
     protected override async Task OnParametersSetAsync()
     {
-        if (Mode == ObservableForEachMode.Virtualized && _virtualize is not null)
+        if (Mode != ObservableForEachMode.Virtualized
+            || (ReferenceEquals(ItemSource, _shownSource) && Filter == _shownFilter))
+            return;
+        _shownSource = ItemSource;
+        _shownFilter = Filter;
+        if (_virtualize is not null)
             await _virtualize.RefreshDataAsync();
     }
 

@@ -221,6 +221,25 @@ public class ObservableForEachVirtualizedTests
     }
 
     [Fact]
+    public void ParentRerender_WithSameSourceAndFilter_DoesNotReadTheSourceAgain()
+    {
+        // The window is read through Filter, so its calls count the reads of the source.
+        using var ctx = new BunitContext();
+        var source = Items(1000);
+        var reads = 0;
+        Predicate<CardModel> counting = _ => { reads++; return true; };
+        var cut = RenderVirtualized(ctx, source, filter: counting);
+        ScrollTo(ctx, cut, 0);
+        var before = reads;
+
+        cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
+        cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
+
+        reads.Should().Be(before, "nothing the window depends on changed");
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+    }
+
+    [Fact]
     public void ItemSourceReplacedByAnotherCollection_ShowsTheNewCollection()
     {
         using var ctx = new BunitContext();
@@ -236,8 +255,10 @@ public class ObservableForEachVirtualizedTests
     }
 
     /// <summary>
-    /// The owner's swap (2026-12-19): two set-index steps made on another thread than the renderer's.
-    /// Between them the moved item is in the collection twice; a render there must not throw
+    /// The owner's swap (2026-12-19): two set-index steps. The test makes them on the test thread, outside
+    /// the renderer's dispatcher, so each step's notification renders before the next step, as it can when
+    /// a read model changes on another thread. Between them the moved item is in the collection twice; a
+    /// render there must not throw
     /// "more than one sibling has the same key", because in Blazor Server that kills the circuit and no
     /// later change could correct the screen.
     /// </summary>
