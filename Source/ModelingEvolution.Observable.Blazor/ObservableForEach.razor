@@ -12,7 +12,7 @@ else if (Mode == ObservableForEachMode.Virtualized)
 {
     @* Virtualize invokes the item template straight into its own region, so the @key below is set
        among sibling items exactly as in the loops of the All mode. *@
-    <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" ItemSize="ItemSize" Context="item">
+    <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" Context="item">
         @if (IsNotifyPropertyChangedEnabled)
         {
             if (Key is null)
@@ -36,31 +36,35 @@ else if (Mode == ObservableForEachMode.Virtualized)
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
+    _producedKeys.Clear();
     @foreach (var i in ItemSource.For(Filter))
     {
         if (Key is null)
         {
             <Observable Source="@i">  @ChildContent(i) </Observable>
         }
-        else
+        else if (Key(i) is var key && IsFirstWithKey(key))
         {
-            <Observable @key="Key(i)" Source="@i">  @ChildContent(i) </Observable>
+            <Observable @key="key" Source="@i">  @ChildContent(i) </Observable>
         }
     }
+    _producedKeys.Clear();
 }
 else
 {
+    _producedKeys.Clear();
     @foreach (var i in ItemSource.For(Filter))
     {
         if (Key is null)
         {
             @ChildContent(i)
         }
-        else
+        else if (Key(i) is var key && IsFirstWithKey(key))
         {
-            <KeyedItem @key="Key(i)">@ChildContent(i)</KeyedItem>
+            <KeyedItem @key="key">@ChildContent(i)</KeyedItem>
         }
     }
+    _producedKeys.Clear();
 }
 
 @code {
@@ -69,19 +73,16 @@ else
     private Virtualize<TItem>? _virtualize;
     private bool _disposed;
 
+    // Keys already produced in the render (All) or the window (Virtualized) being built. Rendering runs on
+    // one thread per component, so one set is reused; it is emptied after each use so it keeps no key alive.
+    private readonly HashSet<object> _producedKeys = new();
+
     /// <summary>
     /// <see cref="ObservableForEachMode.All"/> (default) renders every item;
     /// <see cref="ObservableForEachMode.Virtualized"/> renders only the items near the scroll viewport.
     /// </summary>
     [Parameter]
     public ObservableForEachMode Mode { get; set; } = ObservableForEachMode.All;
-
-    /// <summary>
-    /// Virtualized mode only: the height of one item in pixels, passed to <c>Virtualize.ItemSize</c>.
-    /// The default is Virtualize's own default (50).
-    /// </summary>
-    [Parameter]
-    public float ItemSize { get; set; } = 50f;
 
     [Parameter]
     public RenderFragment<TItem> ChildContent { get; set; } = default!;
@@ -158,11 +159,25 @@ else
             _ = InvokeAsync(StateHasChanged);
     }
 
+    // A Key seen twice in one render or window is skipped. With the source changed on another thread, a
+    // swap done as two set-index steps holds one item twice for a moment; rendering both throws "more than
+    // one sibling has the same key", which in Blazor Server ends the circuit. The notification of the
+    // second step redraws the skipped row. A null key leaves the row unkeyed and is never skipped.
+    private bool IsFirstWithKey(object? key) => key is null || _producedKeys.Add(key);
+
+    // A new ItemSource or Filter changes the rows; Virtualize does not see that through its provider.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Mode == ObservableForEachMode.Virtualized && _virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+    }
+
     // Virtualize does not watch the source behind an ItemsProvider: it asks again only when told to.
     // RefreshDataAsync reloads the window without rendering; StateHasChanged renders it (and switches
     // to EmptyContent when the source became empty).
     private async Task RefreshWindowAsync()
     {
+        if (_disposed) return;
         if (_virtualize is not null)
             await _virtualize.RefreshDataAsync();
         StateHasChanged();
@@ -176,12 +191,14 @@ else
     {
         var window = new List<TItem>(request.Count);
         var total = 0;
+        _producedKeys.Clear();
         foreach (var item in ItemSource.For(Filter))
         {
-            if (total >= request.StartIndex && window.Count < request.Count)
+            if (total >= request.StartIndex && window.Count < request.Count && (Key is null || IsFirstWithKey(Key(item))))
                 window.Add(item);
             total++;
         }
+        _producedKeys.Clear();
         return ValueTask.FromResult(new ItemsProviderResult<TItem>(window, total));
     }
 

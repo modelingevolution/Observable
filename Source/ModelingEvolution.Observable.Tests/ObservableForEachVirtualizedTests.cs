@@ -207,6 +207,66 @@ public class ObservableForEachVirtualizedTests
     }
 
     [Fact]
+    public void FilterChanged_ShowsOnlyTheNewMatches()
+    {
+        using var ctx = new BunitContext();
+        var source = Items(20);
+        var cut = RenderVirtualized(ctx, source);
+        ScrollTo(ctx, cut, 0);
+        RenderedIds(cut).Should().HaveCount(16);
+
+        cut.Render(ps => ps.Add(p => p.Filter, m => m.Id == "m3"));
+
+        RenderedIds(cut).Should().Equal("m3");
+    }
+
+    [Fact]
+    public void ItemSourceReplacedByAnotherCollection_ShowsTheNewCollection()
+    {
+        using var ctx = new BunitContext();
+        var a = new ObservableCollection<CardModel>();
+        var b = new ObservableCollection<CardModel>();
+        for (var i = 0; i < 20; i++) { a.Add(new CardModel($"a{i}", "a")); b.Add(new CardModel($"b{i}", "b")); }
+        var cut = RenderVirtualized(ctx, a);
+        ScrollTo(ctx, cut, 0);
+
+        cut.Render(ps => ps.Add(p => p.ItemSource, b));
+
+        RenderedIds(cut).Should().Equal(b.Take(WindowSize).Select(m => m.Id));
+    }
+
+    /// <summary>
+    /// The owner's swap (2026-12-19): two set-index steps made on another thread than the renderer's.
+    /// Between them the moved item is in the collection twice; a render there must not throw
+    /// "more than one sibling has the same key", because in Blazor Server that kills the circuit and no
+    /// later change could correct the screen.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ModesAndShapes))]
+    public void SwapByTwoSetIndexSteps_WithKey_NeverThrows_AndShowsTheSwap(ObservableForEachMode mode, bool inpc)
+    {
+        using var ctx = new BunitContext();
+        var source = Items(mode == ObservableForEachMode.All ? WindowSize : 1000);
+        var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
+            .Add(p => p.ItemSource, source)
+            .Add(p => p.Mode, mode)
+            .Add(p => p.IsNotifyPropertyChangedEnabled, inpc)
+            .Add(p => p.Key, m => m.Id)
+            .Add(p => p.ChildContent, CardFragments.Plain));
+        if (mode == ObservableForEachMode.Virtualized) ScrollTo(ctx, cut, 0);
+
+        var (m2, m6) = (source[2], source[6]);
+        source[2] = m6;   // m6 is now at 2 AND at 6: the render of this step sees a duplicate key
+        source[6] = m2;
+
+        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
+            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.Message : "");
+        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
+        RenderedIds(cut)[2].Should().Be("m6");
+        RenderedIds(cut)[6].Should().Be("m2");
+    }
+
+    [Fact]
     public void EmptyContent_ShownWhenSourceEmpties_ItemsBackWhenRefilled()
     {
         using var ctx = new BunitContext();
@@ -261,6 +321,7 @@ public class ObservableForEachVirtualizedTests
             .Add(p => p.ItemSource, source)
             .Add(p => p.Mode, ObservableForEachMode.Virtualized)
             .Add(p => p.IsNotifyPropertyChangedEnabled, false)
+            .Add(p => p.Key, m => m?.Id)
             .Add(p => p.ChildContent, nullTolerant));
 
         // A burst of 3000 changes. Every change queues one refresh on the renderer (as in the All mode,
@@ -276,8 +337,17 @@ public class ObservableForEachVirtualizedTests
             {
                 while (writerMutations < Burst)
                 {
-                    switch (random.Next(5))
+                    switch (random.Next(6))
                     {
+                        case 5:   // the owner's swap: two set-index steps
+                            if (source.Count > 1)
+                            {
+                                int i = random.Next(source.Count), j = random.Next(source.Count);
+                                var (x, y) = (source[i], source[j]);
+                                source[i] = y;
+                                source[j] = x;
+                            }
+                            break;
                         case 3:
                         case 4: if (source.Count > 0) source[random.Next(source.Count)] = new CardModel($"w{writerMutations}", "w"); break;
                         case 0: source.Insert(random.Next(source.Count + 1), new CardModel($"w{writerMutations}", "w")); break;
@@ -285,7 +355,7 @@ public class ObservableForEachVirtualizedTests
                         default: if (source.Count > 1) source.Move(random.Next(source.Count), random.Next(source.Count)); break;
                     }
                     // About one change per millisecond, so the spacer callbacks run between the changes.
-                    if (++writerMutations % 5 == 0) Thread.Sleep(1);
+                    if (++writerMutations % 2 == 0) Thread.Sleep(1);
                 }
             }
             catch (Exception e) { writerFailure = e; }
@@ -293,21 +363,27 @@ public class ObservableForEachVirtualizedTests
         writer.Start();
 
         var scrolls = 0;
+        var seenMidBurst = new HashSet<int>();   // writer progress seen at each callback, strictly inside the burst
         var random = new Random(2);
         var watch = Stopwatch.StartNew();
         while (writer.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30))
         {
+            var progress = Volatile.Read(ref writerMutations);
             ScrollTo(ctx, cut, random.Next(900));
             scrolls++;
+            var now = Volatile.Read(ref writerMutations);
+            if (progress > 0 && now > progress && now < Burst) seenMidBurst.Add(progress);
         }
         writer.Join();
-        Console.WriteLine($"STRESS mutations={writerMutations} scrolls={scrolls} elapsed={watch.ElapsedMilliseconds}ms");
+        Console.WriteLine($"STRESS mutations={writerMutations} scrolls={scrolls} overlapping={seenMidBurst.Count} elapsed={watch.ElapsedMilliseconds}ms");
 
         writerFailure.Should().BeNull();
         ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
             ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.ToString() : "no render failed");
         writerMutations.Should().Be(Burst);
-        scrolls.Should().BeGreaterThan(10, "the spacer callbacks ran while the writer was changing the source");
+        // The race is real: callbacks ran while the writer changed the source under them (the writer's
+        // count moved during the callback), at 100 or more different points of the burst.
+        seenMidBurst.Count.Should().BeGreaterThanOrEqualTo(100, "the spacer callbacks must overlap the writer's changes");
 
         // Quiet again: one more refresh shows exactly the source's window.
         source.Add(new CardModel("last", "last"));
