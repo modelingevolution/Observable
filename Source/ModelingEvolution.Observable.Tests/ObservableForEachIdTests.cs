@@ -81,7 +81,7 @@ public class ObservableForEachIdTests
 {
     public static TheoryData<bool> Branches => ObservableForEachKeyTests.Branches;
 
-    private static IRenderedComponent<ObservableForEach<TItem>> RenderList<TItem>(
+    internal static IRenderedComponent<ObservableForEach<TItem>> RenderList<TItem>(
         BunitContext ctx,
         IReadOnlyList<TItem> source,
         bool inpc,
@@ -101,7 +101,7 @@ public class ObservableForEachIdTests
     private static Dictionary<string, string> InstanceByName<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
         => cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
 
-    private static List<string> Names<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
+    internal static List<string> Names<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
         => cut.FindAll("div.card").Select(e => e.GetAttribute("data-id")!).ToList();
 
     private static ObservableCollection<TItem> Cards<TItem>(int count, Func<int, TItem> card)
@@ -313,7 +313,7 @@ public class ObservableForEachIdTests
     }
 
     /// <summary>Renders again and, in Virtualized, reads the window again: a new Filter does both.</summary>
-    private static void RenderAgain<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
+    internal static void RenderAgain<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
     {
         var pass = new object();
         cut.Render(ps => ps.Add(p => p.Filter, _ => pass is not null));
@@ -356,62 +356,7 @@ public class ObservableForEachIdTests
         Names(cut).Should().Equal("a", "b", "b", "c");
     }
 
-    public static TheoryData<ObservableForEachMode, bool, bool> WriterCases => new()
-    {
-        // (mode, the library's collection, inpc)
-        { ObservableForEachMode.All, false, false }, { ObservableForEachMode.All, true, false },
-        { ObservableForEachMode.All, false, true }, { ObservableForEachMode.All, true, true },
-        { ObservableForEachMode.Virtualized, false, false }, { ObservableForEachMode.Virtualized, true, false },
-        { ObservableForEachMode.Virtualized, false, true }, { ObservableForEachMode.Virtualized, true, true },
-    };
 
-    [Theory]
-    [MemberData(nameof(WriterCases))]
-    public void WriterInsertsAndRemoves_RowsKeyedById_NeverThrow_QuietRenderShowsTheSource(
-        ObservableForEachMode mode, bool libraryCollection, bool inpc)
-    {
-        // Measured by the PR #2 review: keyed by Id, 16 to 20 of 20 such runs threw a duplicate key.
-        const int Size = 40, Mutations = 3000;
-        using var ctx = new BunitContext();
-        IList<IdCard> source = libraryCollection
-            ? new ObservableCollection<IdCard>()
-            : new System.Collections.ObjectModel.ObservableCollection<IdCard>();
-        for (var i = 0; i < Size; i++) source.Add(new IdCard($"s{i}", "s"));
-        var cut = RenderList(ctx, (IReadOnlyList<IdCard>)source, inpc, mode);
-
-        // Every change renders (CollectionChanged), and the test thread renders as fast as it can meanwhile,
-        // so walks run while the writer shifts the list.
-        Exception? writerFailure = null;
-        var writer = new Thread(() =>
-        {
-            var random = new Random(1);
-            try
-            {
-                for (var n = 0; n < Mutations; n++)
-                {
-                    if (source.Count <= Size / 2 || (source.Count < Size * 2 && random.Next(2) == 0))
-                        source.Insert(random.Next(source.Count + 1), new IdCard($"w{n}", "w"));
-                    else
-                        source.RemoveAt(random.Next(source.Count));
-                    Thread.SpinWait(random.Next(200));
-                }
-            }
-            catch (Exception e) { writerFailure = e; }
-        });
-        writer.Start();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (writer.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(20))
-            RenderAgain(cut);
-        writer.Join();
-
-        writerFailure.Should().BeNull();
-        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
-            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.Message : "");
-
-        // Quiet: one more render shows exactly the source (at most 80 rows, all inside Virtualize's first window).
-        RenderAgain(cut);
-        cut.WaitForAssertion(() => Names(cut).Should().Equal(source.Select(m => m.Name)));
-    }
 
     // No readable Id: the list is unkeyed, as an item type without Id is. Every Id below is "dup", so a keyed
     // list would throw a duplicate key; an unkeyed one renders both rows.

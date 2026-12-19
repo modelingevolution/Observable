@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -19,7 +18,7 @@ public class ObservableForEachVirtualizedTests
     private const float ItemHeight = 50f;          // Virtualize's default ItemSize
     private const float ViewportHeight = 500f;     // ten items
     private const int OverscanCount = 3;           // Virtualize's default
-    private const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
+    internal const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
 
     private static ObservableCollection<CardModel> Items(int count)
     {
@@ -46,14 +45,14 @@ public class ObservableForEachVirtualizedTests
             if (emptyContent is not null) ps.Add(p => p.EmptyContent, emptyContent);
         });
 
-    private static List<string> RenderedIds<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
+    internal static List<string> RenderedIds<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
         => cut.FindAll("div.card").Select(e => e.GetAttribute("data-id")!).ToList();
 
     /// <summary>
     /// Plays the browser: the before-spacer is visible with <paramref name="itemsScrolledPast"/> items
     /// above the viewport (0 = top of the list).
     /// </summary>
-    private static void ScrollTo<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, int itemsScrolledPast)
+    internal static void ScrollTo<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, int itemsScrolledPast)
         => Callback(ctx, cut, "OnSpacerBeforeVisible", (itemsScrolledPast + OverscanCount) * ItemHeight);
 
     /// <summary>Plays the browser: the after-spacer is visible, i.e. the viewport is at the end of the list.</summary>
@@ -312,89 +311,5 @@ public class ObservableForEachVirtualizedTests
         // the 1000 source items, Virtualize would have asked for matches 984..999 and got none.
         ScrollToEnd(ctx, cut);
         RenderedIds(cut).Should().Equal(Enumerable.Range(500 - WindowSize, WindowSize).Select(i => $"m{2 * i}"));
-    }
-
-    [Fact]
-    public void SourceMutatedByAnotherThread_DuringManyRefreshes_NeverThrows()
-    {
-        // Rows keyed by Id (IdCard). A Move or an insert/remove ahead of the walk hands the window the SAME
-        // item twice; it is drawn once (owner 2026-12-19, "1. Skip"), so no duplicate key is thrown.
-        // System.Collections.ObjectModel.ObservableCollection is NOT safe to read while another thread
-        // writes: its indexer throws ArgumentOutOfRangeException when the list shrank after Count was read,
-        // and an item slot may be read mid-shift. This is the hostile source the tolerant walk is for.
-        using var ctx = new BunitContext();
-        var source = new System.Collections.ObjectModel.ObservableCollection<IdCard>();
-        for (var i = 0; i < 1000; i++) source.Add(new IdCard($"m{i}", $"message {i}"));
-
-        RenderFragment<IdCard> nullTolerant = item => b =>
-        {
-            b.OpenElement(0, "div");
-            b.AddAttribute(1, "class", "card");
-            b.AddAttribute(2, "data-id", item?.Name);
-            b.AddContent(3, item?.Name);
-            b.CloseElement();
-        };
-        var cut = ctx.Render<ObservableForEach<IdCard>>(ps => ps
-            .Add(p => p.ItemSource, source)
-            .Add(p => p.Mode, ObservableForEachMode.Virtualized)
-            .Add(p => p.IsNotifyPropertyChangedEnabled, false)
-            .Add(p => p.ChildContent, nullTolerant));
-
-        // A burst of 3000 changes. Every change queues one refresh on the renderer (as in the All mode,
-        // which queues one render per change); a writer at full speed for seconds only measures how long
-        // bUnit takes to drain that queue.
-        const int Burst = 3000;
-        var writerMutations = 0;
-        Exception? writerFailure = null;
-        var writer = new Thread(() =>
-        {
-            var random = new Random(1);
-            try
-            {
-                while (writerMutations < Burst)
-                {
-                    switch (random.Next(5))
-                    {
-                        case 3:
-                        case 4: if (source.Count > 0) source[random.Next(source.Count)] = new IdCard($"w{writerMutations}", "w"); break;
-                        case 0: source.Insert(random.Next(source.Count + 1), new IdCard($"w{writerMutations}", "w")); break;
-                        case 1: if (source.Count > 1) source.RemoveAt(random.Next(source.Count)); break;
-                        default: if (source.Count > 1) source.Move(random.Next(source.Count), random.Next(source.Count)); break;
-                    }
-                    // About one change per millisecond, so the spacer callbacks run between the changes.
-                    if (++writerMutations % 2 == 0) Thread.Sleep(1);
-                }
-            }
-            catch (Exception e) { writerFailure = e; }
-        });
-        writer.Start();
-
-        var scrolls = 0;
-        var seenMidBurst = new HashSet<int>();   // writer progress seen at each callback, strictly inside the burst
-        var random = new Random(2);
-        var watch = Stopwatch.StartNew();
-        while (writer.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            var progress = Volatile.Read(ref writerMutations);
-            ScrollTo(ctx, cut, random.Next(900));
-            scrolls++;
-            var now = Volatile.Read(ref writerMutations);
-            if (progress > 0 && now > progress && now < Burst) seenMidBurst.Add(progress);
-        }
-        writer.Join();
-        Console.WriteLine($"STRESS mutations={writerMutations} scrolls={scrolls} overlapping={seenMidBurst.Count} elapsed={watch.ElapsedMilliseconds}ms");
-
-        writerFailure.Should().BeNull();
-        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
-            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.ToString() : "no render failed");
-        writerMutations.Should().Be(Burst);
-        // The race is real: callbacks ran while the writer changed the source under them (the writer's
-        // count moved during the callback), at 100 or more different points of the burst.
-        seenMidBurst.Count.Should().BeGreaterThanOrEqualTo(100, "the spacer callbacks must overlap the writer's changes");
-
-        // Quiet again: one more refresh shows exactly the source's window.
-        source.Add(new IdCard("last", "last"));
-        ScrollTo(ctx, cut, 0);
-        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name)));
     }
 }
