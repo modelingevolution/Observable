@@ -68,22 +68,29 @@ public sealed class Card : ComponentBase, IDisposable
 {
     private static int _nextInstanceId;
 
-    public static int TotalInitialized;
-    public static int TotalDisposed;
+    // Counted per test: ResetCounters starts a count that flows with the test's own calls, so Cards that
+    // test classes running in parallel render are not counted.
+    private sealed class Counts { public int Initialized, Disposed; }
+    private static readonly AsyncLocal<Counts?> _counts = new();
 
-    public static void ResetCounters()
-    {
-        TotalInitialized = 0;
-        TotalDisposed = 0;
-    }
+    public static int TotalInitialized => _counts.Value?.Initialized ?? 0;
+    public static int TotalDisposed => _counts.Value?.Disposed ?? 0;
+
+    public static void ResetCounters() => _counts.Value = new Counts();
 
     public int InstanceId { get; } = Interlocked.Increment(ref _nextInstanceId);
 
     [Parameter] public CardModel Model { get; set; } = default!;
 
-    protected override void OnInitialized() => Interlocked.Increment(ref TotalInitialized);
+    protected override void OnInitialized()
+    {
+        if (_counts.Value is { } counts) Interlocked.Increment(ref counts.Initialized);
+    }
 
-    public void Dispose() => Interlocked.Increment(ref TotalDisposed);
+    public void Dispose()
+    {
+        if (_counts.Value is { } counts) Interlocked.Increment(ref counts.Disposed);
+    }
 
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
@@ -95,14 +102,6 @@ public sealed class Card : ComponentBase, IDisposable
         builder.CloseElement();
     }
 }
-
-/// <summary>
-/// The test classes that render <see cref="Card"/>s run one after another: <see cref="Card.TotalInitialized"/>
-/// and <see cref="Card.TotalDisposed"/> are static, so a Card rendered by a class running in parallel
-/// would be counted by a test that reset them.
-/// </summary>
-[CollectionDefinition(nameof(CardCounters))]
-public class CardCounters;
 
 /// <summary>Shapes of consumer ChildContent used across the keying tests.</summary>
 public static class CardFragments

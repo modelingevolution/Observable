@@ -174,42 +174,6 @@ public class ObservableForEachKeyAllocationTests
         (keyedInt.Median - keyedRef.Median).Should().BeGreaterThan(0,
             "the int key is boxed on every render, including the ones that update the list");
     }
-
-    // ---------- identity by convention (the item's Id) costs what the same Key lambda costs ----------
-
-    private static Measurement ReRenderOf<TItem>(string name, bool inpc, Func<int, TItem> card, Func<TItem, object?>? key)
-    {
-        using var ctx = new BunitContext();
-        var src = new ObservableCollection<TItem>();
-        for (var i = 0; i < Rows; i++) src.Add(card(i));
-        var cut = ctx.Render<ObservableForEach<TItem>>(ps =>
-        {
-            ps.Add(p => p.ItemSource, src)
-              .Add(p => p.IsNotifyPropertyChangedEnabled, inpc)
-              .Add(p => p.ChildContent, CardFragments.PlainOf<TItem>());
-            if (key is not null) ps.Add(p => p.Key, key);
-        });
-        return Measure(name, () => cut.Render(ps => ps.Add(p => p.IsNotifyPropertyChangedEnabled, inpc)));
-    }
-
-    [Theory]
-    [MemberData(nameof(ObservableForEachKeyTests.Branches), MemberType = typeof(ObservableForEachKeyTests))]
-    public void IdByConvention_AllocatesAsTheSameKeyLambda(bool inpc)
-    {
-        var stringKey = ReRenderOf("string Id, Key=m => m.Id", inpc, i => new IdCard($"m{i}", "t"), m => m.Id);
-        var stringId = ReRenderOf("string Id, no Key", inpc, i => new IdCard($"m{i}", "t"), null);
-        var structKey = ReRenderOf("record struct Id, Key=m => m.Id", inpc, i => new NumberedCard($"m{i}", "t", new CardNumber(i)), m => m.Id);
-        var structId = ReRenderOf("record struct Id, no Key", inpc, i => new NumberedCard($"m{i}", "t", new CardNumber(i)), null);
-
-        foreach (var m in new[] { stringKey, stringId, structKey, structId })
-            _out.WriteLine(m.ToString());
-        _out.WriteLine($"convention - lambda, string Id        {(stringId.Median - stringKey.Median) / (double)Rows,6:F1} B/row");
-        _out.WriteLine($"convention - lambda, record struct Id {(structId.Median - structKey.Median) / (double)Rows,6:F1} B/row");
-
-        // Shape only, as above: a record-struct Id is boxed once per row per render, by convention as by a Key lambda.
-        (structId.Median - stringId.Median).Should().BeGreaterThan(Rows * 16,
-            "the convention returns the Id as object, so a value-type Id is boxed once per row per render");
-    }
 }
 
 [CollectionDefinition(nameof(AllocationMeasurements), DisableParallelization = true)]

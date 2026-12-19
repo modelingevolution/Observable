@@ -14,7 +14,6 @@ namespace ModelingEvolution.Observable.Tests;
 /// these tests play the browser's part by calling the same JS-invokable callbacks Virtualize's script
 /// calls (<c>OnSpacerBeforeVisible</c> / <c>OnSpacerAfterVisible</c>) with a viewport of 500 px.
 /// </summary>
-[Collection(nameof(CardCounters))]
 public class ObservableForEachVirtualizedTests
 {
     private const float ItemHeight = 50f;          // Virtualize's default ItemSize

@@ -39,7 +39,6 @@ public sealed class NumberedCard(string name, string text, CardNumber id) : Card
 /// of a list whose item type has a public <c>Id</c> are keyed by it. Item types without <c>Id</c> are
 /// pinned unkeyed by <see cref="ObservableForEachKeyTests"/> (its <see cref="CardModel"/> has no <c>Id</c>).
 /// </summary>
-[Collection(nameof(CardCounters))]
 public class ObservableForEachIdTests
 {
     public static TheoryData<bool> Branches => ObservableForEachKeyTests.Branches;
