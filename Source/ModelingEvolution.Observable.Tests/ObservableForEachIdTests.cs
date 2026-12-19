@@ -34,6 +34,44 @@ public sealed class NumberedCard(string name, string text, CardNumber id) : Card
     public CardNumber Id { get; } = id;
 }
 
+/// <summary>An <c>Id</c> nobody outside can read: a setter only.</summary>
+public sealed class SetterOnlyIdCard(string name, string text) : CardModel(name, text)
+{
+    public string Id { set { } }
+}
+
+/// <summary>An <c>Id</c> nobody outside can read: a private getter.</summary>
+public sealed class PrivateGetterIdCard(string name, string text, string id) : CardModel(name, text)
+{
+    public string Id { private get; set; } = id;
+}
+
+/// <summary>An <c>Id</c> returned by reference.</summary>
+public sealed class RefIdCard(string name, string text, string id) : CardModel(name, text)
+{
+    private string _id = id;
+    public ref string Id => ref _id;
+}
+
+/// <summary>An <c>Id</c> of a ref struct type, which cannot be boxed into a key.</summary>
+public sealed class SpanIdCard(string name, string text, string id) : CardModel(name, text)
+{
+    private readonly string _id = id;
+    public ReadOnlySpan<char> Id => _id;
+}
+
+public interface IStringIdCard { string Id { get; } }
+public interface IIntIdCard { int Id { get; } }
+
+/// <summary>Two parent interfaces each declare an <c>Id</c>: <c>item.Id</c> is ambiguous in C#.</summary>
+public interface ITwoIdsCard : IStringIdCard, IIntIdCard;
+
+public sealed class TwoIdsCard(string name, string text) : CardModel(name, text), ITwoIdsCard
+{
+    string IStringIdCard.Id => "dup";
+    int IIntIdCard.Id => 1;
+}
+
 /// <summary>
 /// Identity by convention (owner 2026-12-19: "I'd use duck-typing - "Id""): with no <c>Key</c>, the rows
 /// of a list whose item type has a public <c>Id</c> are keyed by it. Item types without <c>Id</c> are
@@ -374,4 +412,37 @@ public class ObservableForEachIdTests
         RenderAgain(cut);
         cut.WaitForAssertion(() => Names(cut).Should().Equal(source.Select(m => m.Name)));
     }
+
+    // No readable Id: the list is unkeyed, as an item type without Id is. Every Id below is "dup", so a keyed
+    // list would throw a duplicate key; an unkeyed one renders both rows.
+
+    private static void RendersUnkeyed<TItem>(Func<string, TItem> card, bool inpc)
+    {
+        using var ctx = new BunitContext();
+        var source = new ObservableCollection<TItem> { card("a"), card("b") };
+
+        var cut = RenderList(ctx, source, inpc);
+
+        Names(cut).Should().Equal("a", "b");
+    }
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void SetterOnlyId_RendersUnkeyed(bool inpc) => RendersUnkeyed(n => new SetterOnlyIdCard(n, n), inpc);
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void PrivateGetterId_RendersUnkeyed(bool inpc) => RendersUnkeyed(n => new PrivateGetterIdCard(n, n, "dup"), inpc);
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void RefReturnedId_RendersUnkeyed(bool inpc) => RendersUnkeyed(n => new RefIdCard(n, n, "dup"), inpc);
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void RefStructId_RendersUnkeyed(bool inpc) => RendersUnkeyed(n => new SpanIdCard(n, n, "dup"), inpc);
+
+    [Theory]
+    [MemberData(nameof(Branches))]
+    public void IdFromTwoParentInterfaces_RendersUnkeyed(bool inpc) => RendersUnkeyed<ITwoIdsCard>(n => new TwoIdsCard(n, n), inpc);
 }
