@@ -1,4 +1,3 @@
-using AngleSharp.Dom;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -9,8 +8,8 @@ namespace ModelingEvolution.Observable.Tests;
 /// <summary>
 /// Identity of rendered items across collection changes.
 ///
-/// The defect: ObservableForEach renders its loop body unkeyed, so Blazor diffs the items
-/// POSITIONALLY. When a sliding window drops N items off the front and appends N at the back,
+/// Without a key (no Key, and an item type with no Id, as <see cref="CardModel"/>) ObservableForEach
+/// renders its loop body unkeyed, so Blazor diffs the items POSITIONALLY. When a sliding window drops N items off the front and appends N at the back,
 /// every surviving item lands at a new index, so every component instance is recycled onto a
 /// DIFFERENT item instead of being matched to the item it belongs to. In a browser this is what
 /// tears down and rebuilds the whole list (selection lost, focus dropped to BODY).
@@ -136,7 +135,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 12);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         cut.InvokeAsync(() => Slide(source, 4, 12)).GetAwaiter().GetResult();
@@ -154,7 +153,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 12);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         Card.ResetCounters();
         cut.InvokeAsync(() => Slide(source, 4, 12)).GetAwaiter().GetResult();
@@ -171,7 +170,7 @@ public class ObservableForEachKeyTests
         // contents overlap the old one. Every survivor also changes position.
         using var ctx = new BunitContext();
         var source = Window(0, 8);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         var keep = source.Skip(3).Take(5).ToList();          // m3..m7, the SAME item instances
@@ -185,7 +184,7 @@ public class ObservableForEachKeyTests
         var after = InstanceByItem(cut);
         ItemOrder(cut).Should().Equal("m3", "m4", "m5", "m6", "m7", "m8", "m9");
         foreach (var m in keep)
-            after[m.Id].Should().Be(before[m.Id], $"{m.Id} is in both the old and the new snapshot");
+            after[m.Name].Should().Be(before[m.Name], $"{m.Name} is in both the old and the new snapshot");
     }
 
     [Theory]
@@ -200,7 +199,7 @@ public class ObservableForEachKeyTests
         // instead of clearing in place.
         using var ctx = new BunitContext();
         var source = Window(0, 8);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         var keep = source.Skip(3).Take(5).ToList();
@@ -223,7 +222,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 5);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         cut.InvokeAsync(() => source.Move(0, 4)).GetAwaiter().GetResult();
@@ -240,7 +239,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 5);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         Card.ResetCounters();
@@ -259,12 +258,12 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 6);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id, filter: _ => true);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name, filter: _ => true);
 
         var before = InstanceByItem(cut);
 
         // Narrow the filter to the odd-numbered items: m1, m3, m5 stay visible but all shift position.
-        cut.Render(ps => ps.Add(p => p.Filter, m => int.Parse(m.Id[1..]) % 2 == 1));
+        cut.Render(ps => ps.Add(p => p.Filter, m => int.Parse(m.Name[1..]) % 2 == 1));
 
         var after = InstanceByItem(cut);
         ItemOrder(cut).Should().Equal("m1", "m3", "m5");
@@ -315,7 +314,7 @@ public class ObservableForEachKeyTests
         using var ctx1 = new BunitContext();
         using var ctx2 = new BunitContext();
         var unkeyed = RenderList(ctx1, Window(0, 4), inpc).Markup;
-        var keyed = RenderList(ctx2, Window(0, 4), inpc, key: m => m.Id).Markup;
+        var keyed = RenderList(ctx2, Window(0, 4), inpc, key: m => m.Name).Markup;
 
         StripInstanceIds(keyed).Should().Be(StripInstanceIds(unkeyed),
             "setting Key must not add, remove or alter a single byte of rendered markup");
@@ -338,7 +337,7 @@ public class ObservableForEachKeyTests
             new("dup", "b"),
         };
 
-        var act = () => RenderList(ctx, source, inpc, key: m => m.Id);
+        var act = () => RenderList(ctx, source, inpc, key: m => m.Name);
 
         var ex = act.Should().Throw<InvalidOperationException>()
             .WithMessage("*more than one sibling*same key*",
@@ -365,7 +364,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 4);
-        var cut = RenderList(ctx, source, inpc: true, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc: true, key: m => m.Name);
 
         var before = InstanceByItem(cut);
         Card.ResetCounters();
@@ -382,7 +381,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 6);
-        var cut = RenderList(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc, key: m => m.Name);
 
         var dropped = source[0];
         var kept = source[5];
@@ -400,7 +399,7 @@ public class ObservableForEachKeyTests
     {
         using var ctx = new BunitContext();
         var source = Window(0, 12);
-        var cut = RenderList(ctx, source, inpc: true, key: m => m.Id);
+        var cut = RenderList(ctx, source, inpc: true, key: m => m.Name);
 
         var dropped = source.Take(4).ToList();
         cut.InvokeAsync(() => Slide(source, 4, 12)).GetAwaiter().GetResult();

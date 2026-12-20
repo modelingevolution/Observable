@@ -8,7 +8,7 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
 ```razor
 <div style="height: 600px; overflow-y: auto">
     <ObservableForEach ItemSource="@Vm.Blocks" Mode="ObservableForEachMode.Virtualized"
-                       Key="@(b => b.Id)" IsNotifyPropertyChangedEnabled="true">
+                       IsNotifyPropertyChangedEnabled="true">
         <BlockRow Model="@context" />
     </ObservableForEach>
 </div>
@@ -16,7 +16,7 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
 
 - `Mode="ObservableForEachMode.All"` (the default) renders every item, exactly as before.
 - `Virtualized` uses ASP.NET Core's own `Virtualize<TItem>`; no script of this library is involved.
-  Each row is wrapped as in `All` (`Observable` per item, `Key` respected), so an item's property
+  Each row is wrapped as in `All` (`Observable` per item, keyed by `Key` or `Id`), so an item's property
   change redraws only that row.
 - The list needs a scroll container: an ancestor with a fixed height and `overflow-y: auto` (or the page).
   Virtualize sizes the spacers from the average row height, so rows of about equal height scroll best.
@@ -29,15 +29,35 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
 - `EmptyContent` behaves as in `All` (shown when the source has no items).
 - Virtualize renders at most 100 rows (plus 3 overscan above and below) however tall the viewport.
 
+## Identity: rows are keyed by `Id`
+
+When the item type has a public property named `Id`, the rows are keyed by it; no `Key` is needed:
+
+```razor
+<ObservableForEach ItemSource="@Vm.Blocks" IsNotifyPropertyChangedEnabled="true">
+    <BlockRow Model="@context" />
+</ObservableForEach>
+```
+
+- The `Id` may be of any type (a `string`, a `Guid`, a `record struct` id). When a type hides an
+  inherited `Id` with `new`, the most-derived one is used. An interface or base class declaring `Id`
+  works when it is the list's item type.
+- An explicit `Key` wins over `Id`. An item type without `Id` and no `Key` renders unkeyed, as before.
+- A `null` `Id` leaves that row unkeyed. Two rows with equal `Id`s throw, as duplicate keys do
+  (see [Duplicate keys](#duplicate-keys-an-error-naming-a-type-you-never-wrote)).
+- **Behaviour change in this version:** lists of items with an `Id` are keyed, without any change to
+  their markup; the same object read twice in one render (a concurrent insert or remove) is drawn
+  once; two different items with the same `Id` throw.
+
 ## ObservableForEach: keeping item identity (`Key`)
 
-By default `ObservableForEach` renders its loop body unkeyed, so Blazor matches items by
+Without a key (no `Key`, and an item type with no `Id`) `ObservableForEach` renders its loop body unkeyed, so Blazor matches items by
 **position**. If the collection slides — items dropped at the front, appended at the back — every
 surviving item lands at a new index and its subtree is re-hosted onto a different item. In a browser
 that tears down and rebuilds the whole list: a text selection inside a surviving row is lost and
 keyboard focus drops to the document body.
 
-Set `Key` to match items by **identity** instead:
+Key the items to match them by **identity** instead, by their `Id` (above) or by `Key`:
 
 ```razor
 <ObservableForEach ItemSource="@Vm.Messages" Key="@(m => m.Id)" IsNotifyPropertyChangedEnabled="true">
@@ -49,7 +69,8 @@ Set `Key` to match items by **identity** instead:
   swap and a filter change; only items that actually entered or left are created or disposed.
 - The keys **must be unique among the rendered items** (after `Filter`) — see
   [Duplicate keys](#duplicate-keys-an-error-naming-a-type-you-never-wrote) below.
-- Leaving `Key` unset renders exactly as before.
+- Leaving `Key` unset keys the rows by `Id` when the item type has one; otherwise rendering is
+  exactly as before.
 - Cost: see [What keying costs](#what-keying-costs) — free in the notify branch, not free in the
   plain one.
 - A `@key` written **inside** the child content does not work: an invoked `RenderFragment<TItem>` is
@@ -77,8 +98,10 @@ a bug in the library.** It means two items in *your* `ItemSource` returned equal
 `Key`, and the quoted key value tells you which. It fails fast in both modes (`All` and
 `Virtualized`).
 
-A writer that moves a keyed item by two set-index steps (`list[i] = b; list[j] = a;`) can show a
-duplicate for a moment; replace the item with a new one, or use `Move`, instead.
+The same object read twice in one render — the list is walked by index while another thread inserts
+or removes — is drawn once and does not throw. Value-type items have no identity of their own to tell
+such a repeat from a second equal item, so a keyed list of value-type items is walked as before and
+can throw there.
 
 Picking a key for rows that are records or structs: `record` types have **value** equality, so
 `Key="@(r => r)"` — or any key built only from the displayed fields — makes two rows that happen to
@@ -96,7 +119,8 @@ guaranteed unique per row instead:
 <ObservableForEach ItemSource="@Vm.Lines" Key="@(l => l.Amount)"> ... </ObservableForEach>
 ```
 
-If your rows genuinely have no unique identity, leave `Key` unset — unkeyed rendering never throws.
+If your rows genuinely have no unique identity, leave `Key` unset and give the item type no `Id` —
+unkeyed rendering never throws. An item type whose `Id` is not unique in the list needs a `Key` that is.
 
 ### Do not refresh by clearing in place
 
@@ -125,7 +149,7 @@ or mutate the existing collection in place (add, remove, move the individual row
 
 ### What keying costs
 
-**With `Key` unset you pay nothing.** No `KeyedItem` is ever constructed, in either branch.
+**With no key (no `Key`, no `Id`) you pay nothing.** No `KeyedItem` is ever constructed, in either branch.
 
 **In the notify branch (`IsNotifyPropertyChangedEnabled="true"`) keying is free.** The key goes on
 the `<Observable>` wrapper the component already renders, so no component is added.

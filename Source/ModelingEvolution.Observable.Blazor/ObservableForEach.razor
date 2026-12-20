@@ -15,50 +15,50 @@ else if (Mode == ObservableForEachMode.Virtualized)
     <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" Context="item">
         @if (IsNotifyPropertyChangedEnabled)
         {
-            if (Key is null)
+            if (_rowKey is null)
             {
                 <Observable Source="@item">  @ChildContent(item) </Observable>
             }
             else
             {
-                <Observable @key="Key(item)" Source="@item">  @ChildContent(item) </Observable>
+                <Observable @key="_rowKey(item)" Source="@item">  @ChildContent(item) </Observable>
             }
         }
-        else if (Key is null)
+        else if (_rowKey is null)
         {
             @ChildContent(item)
         }
         else
         {
-            <KeyedItem @key="Key(item)">@ChildContent(item)</KeyedItem>
+            <KeyedItem @key="_rowKey(item)">@ChildContent(item)</KeyedItem>
         }
     </Virtualize>
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
-    @foreach (var i in ItemSource.For(Filter))
+    @foreach (var i in Rows())
     {
-        if (Key is null)
+        if (_rowKey is null)
         {
             <Observable Source="@i">  @ChildContent(i) </Observable>
         }
         else
         {
-            <Observable @key="Key(i)" Source="@i">  @ChildContent(i) </Observable>
+            <Observable @key="_rowKey(i)" Source="@i">  @ChildContent(i) </Observable>
         }
     }
 }
 else
 {
-    @foreach (var i in ItemSource.For(Filter))
+    @foreach (var i in Rows())
     {
-        if (Key is null)
+        if (_rowKey is null)
         {
             @ChildContent(i)
         }
         else
         {
-            <KeyedItem @key="Key(i)">@ChildContent(i)</KeyedItem>
+            <KeyedItem @key="_rowKey(i)">@ChildContent(i)</KeyedItem>
         }
     }
 }
@@ -70,6 +70,8 @@ else
     private IReadOnlyList<TItem>? _shownSource;   // Virtualized: the source and filter the window was read with
     private Predicate<TItem>? _shownFilter;
     private bool _disposed;
+    private Func<TItem, object?>? _rowKey;       // Key, else the item's Id, else null: rows unkeyed
+    private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// <see cref="ObservableForEachMode.All"/> (default) renders every item;
@@ -92,15 +94,17 @@ else
 
     /// <summary>
     /// Optional. When set, each rendered item is given a Blazor <c>@key</c> of <c>Key(item)</c>, so
-    /// Blazor matches items by IDENTITY instead of by position.
+    /// Blazor matches items by IDENTITY instead of by position. When not set and <typeparamref name="TItem"/>
+    /// has a public instance property named <c>Id</c>, the rows are keyed by <c>item.Id</c> (the
+    /// most-derived declaration when <c>Id</c> is hidden with <c>new</c>).
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Without it, the loop body is unkeyed and Blazor diffs positionally: when the collection
+    /// Without a key (no <c>Key</c> and no <c>Id</c>), the loop body is unkeyed and Blazor diffs positionally: when the collection
     /// slides (items dropped at the front, appended at the back), every surviving item lands at a
     /// new index and its component subtree is re-hosted onto a different item. In a browser that
     /// means the whole list is torn down and rebuilt — a text selection inside a surviving row is
-    /// lost and keyboard focus drops to the document body. With <c>Key</c> set, only the items that
+    /// lost and keyboard focus drops to the document body. With a key, only the items that
     /// actually entered or left the list are created or disposed; survivors keep their component
     /// instance and their DOM nodes through inserts, removals, moves, a Reset and a filter change.
     /// </para>
@@ -114,15 +118,15 @@ else
     /// <para>
     /// The returned keys MUST be unique among the items actually rendered (after <see cref="Filter"/>).
     /// Blazor throws <see cref="InvalidOperationException"/> ("more than one sibling has the same key
-    /// value") if two rendered items produce equal keys (fail fast) — which is why this is opt-in rather
-    /// than applied by default: a collection may legitimately hold the same instance, or equal value-type
-    /// items, twice. A writer that moves a keyed item by two set-index steps can show a duplicate for a
-    /// moment; replace the item with a new one, or use Move, instead. Keys are compared with
-    /// <see cref="object.Equals(object, object)"/>. Returning <c>null</c> for an item leaves that item unkeyed.
+    /// value") if two rendered items produce equal keys (fail fast); the same holds for two items with
+    /// equal <c>Id</c>s. The same item (reference) read twice in one render, as a walk does while another
+    /// thread inserts or removes, is drawn once and does not throw. Keys are compared with
+    /// <see cref="object.Equals(object, object)"/>. A <c>null</c> key or <c>Id</c> leaves that item unkeyed.
     /// </para>
     /// <para>
-    /// When <c>Key</c> is <c>null</c> (the default) rendering is exactly as it always was — nothing
-    /// is added to the render tree and matching stays positional.
+    /// When <c>Key</c> is <c>null</c> (the default) and <typeparamref name="TItem"/> has no <c>Id</c>,
+    /// rendering is exactly as it always was — nothing is added to the render tree and matching stays
+    /// positional.
     /// </para>
     /// </remarks>
     [Parameter]
@@ -154,6 +158,8 @@ else
             _ = InvokeAsync(StateHasChanged);
     }
 
+    protected override void OnParametersSet() => _rowKey = Key ?? ItemId<TItem>.Get;
+
     // A new ItemSource or Filter changes the rows; Virtualize does not see that through its provider.
     // Any other parameter set (a parent render passes a new ChildContent every time) leaves the window as it is.
     protected override async Task OnParametersSetAsync()
@@ -178,6 +184,32 @@ else
         StateHasChanged();
     }
 
+    // The rows of one render (All) or one window (Virtualized). The index walk (For) reads the same item twice
+    // when another thread inserts or removes ahead of it; keyed, that repeat is a duplicate @key and Blazor
+    // throws. So keyed rows draw an item reference once per walk (owner 2026-12-19, "1. Skip"); two different
+    // items with equal keys still throw. Unkeyed rows are walked as before. Value-type items have no reference
+    // identity and are walked as before too.
+    private IEnumerable<TItem> Rows()
+    {
+        var rows = ItemSource.For(Filter);
+        return _rowKey is null || typeof(TItem).IsValueType ? rows : EachReferenceOnce(rows);
+    }
+
+    // Empty when a walk starts; emptied when it ends, so it holds no item of the last walk alive.
+    private IEnumerable<TItem> EachReferenceOnce(IEnumerable<TItem> rows)
+    {
+        try
+        {
+            foreach (var item in rows)
+                if (item is null || _drawn.Add(item))
+                    yield return item;
+        }
+        finally
+        {
+            _drawn.Clear();
+        }
+    }
+
     // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
     // source may be changed by another thread while this runs, and a plain enumeration would throw.
     // Virtualize's own Items mode enumerates the collection with Skip/Take, which is why a provider is used.
@@ -186,7 +218,7 @@ else
     {
         var window = new List<TItem>(request.Count);
         var total = 0;
-        foreach (var item in ItemSource.For(Filter))
+        foreach (var item in Rows())
         {
             if (total >= request.StartIndex && window.Count < request.Count)
                 window.Add(item);

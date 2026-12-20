@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
-using Microsoft.AspNetCore.Components.RenderTree;
 
 namespace ModelingEvolution.Observable.Tests;
 
@@ -10,21 +9,24 @@ namespace ModelingEvolution.Observable.Tests;
 /// An item that a consumer would put in an <see cref="ObservableCollection{T}"/>. It implements
 /// INotifyPropertyChanged so it can be used with ObservableForEach's IsNotifyPropertyChangedEnabled
 /// branch, and it counts its live PropertyChanged subscribers so tests can prove unsubscription.
+/// It has no property named <c>Id</c>, so ObservableForEach keys it only when a <c>Key</c> is given;
+/// the types below add an <c>Id</c> to test keying by convention.
 /// </summary>
-public sealed class CardModel : INotifyPropertyChanged
+public class CardModel : INotifyPropertyChanged
 {
     private string _text;
 
     private static int _nextSeq;
 
-    public CardModel(string id, string text)
+    public CardModel(string name, string text)
     {
-        Id = id;
+        Name = name;
         _text = text;
         Seq = Interlocked.Increment(ref _nextSeq);
     }
 
-    public string Id { get; }
+    /// <summary>What the card shows as <c>data-id</c>; unique in a test unless the test says otherwise.</summary>
+    public string Name { get; }
 
     /// <summary>A value-type identity, for measuring what a boxed key costs.</summary>
     public int Seq { get; }
@@ -54,7 +56,7 @@ public sealed class CardModel : INotifyPropertyChanged
     private void OnPropertyChanged([CallerMemberName] string? name = null)
         => _propertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    public override string ToString() => Id;
+    public override string ToString() => Name;
 }
 
 /// <summary>
@@ -66,28 +68,35 @@ public sealed class Card : ComponentBase, IDisposable
 {
     private static int _nextInstanceId;
 
-    public static int TotalInitialized;
-    public static int TotalDisposed;
+    // Counted per test: ResetCounters starts a count that flows with the test's own calls, so Cards that
+    // test classes running in parallel render are not counted.
+    private sealed class Counts { public int Initialized, Disposed; }
+    private static readonly AsyncLocal<Counts?> _counts = new();
 
-    public static void ResetCounters()
-    {
-        TotalInitialized = 0;
-        TotalDisposed = 0;
-    }
+    public static int TotalInitialized => _counts.Value?.Initialized ?? 0;
+    public static int TotalDisposed => _counts.Value?.Disposed ?? 0;
+
+    public static void ResetCounters() => _counts.Value = new Counts();
 
     public int InstanceId { get; } = Interlocked.Increment(ref _nextInstanceId);
 
     [Parameter] public CardModel Model { get; set; } = default!;
 
-    protected override void OnInitialized() => Interlocked.Increment(ref TotalInitialized);
+    protected override void OnInitialized()
+    {
+        if (_counts.Value is { } counts) Interlocked.Increment(ref counts.Initialized);
+    }
 
-    public void Dispose() => Interlocked.Increment(ref TotalDisposed);
+    public void Dispose()
+    {
+        if (_counts.Value is { } counts) Interlocked.Increment(ref counts.Disposed);
+    }
 
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         builder.OpenElement(0, "div");
         builder.AddAttribute(1, "class", "card");
-        builder.AddAttribute(2, "data-id", Model.Id);
+        builder.AddAttribute(2, "data-id", Model.Name);
         builder.AddAttribute(3, "data-instance", InstanceId.ToString());
         builder.AddContent(4, Model.Text);
         builder.CloseElement();
@@ -98,10 +107,16 @@ public sealed class Card : ComponentBase, IDisposable
 public static class CardFragments
 {
     /// <summary>A plain, unkeyed consumer fragment — one Card component per item.</summary>
-    public static RenderFragment<CardModel> Plain { get; } = item => builder =>
+    public static RenderFragment<CardModel> Plain { get; } = PlainOf<CardModel>();
+
+    /// <summary>
+    /// <see cref="Plain"/> for a list whose item type is a <see cref="CardModel"/> subtype, or an
+    /// interface every item's <see cref="CardModel"/> implements.
+    /// </summary>
+    public static RenderFragment<TItem> PlainOf<TItem>() => item => builder =>
     {
         builder.OpenComponent<Card>(0);
-        builder.AddComponentParameter(1, nameof(Card.Model), item);
+        builder.AddComponentParameter(1, nameof(Card.Model), (CardModel)(object)item!);
         builder.CloseComponent();
     };
 
@@ -112,7 +127,7 @@ public static class CardFragments
     public static RenderFragment<CardModel> WithConsumerKey { get; } = item => builder =>
     {
         builder.OpenComponent<Card>(0);
-        builder.SetKey(item.Id);
+        builder.SetKey(item.Name);
         builder.AddComponentParameter(1, nameof(Card.Model), item);
         builder.CloseComponent();
     };
@@ -133,7 +148,7 @@ public sealed class KeyedLoopControl : ComponentBase
         foreach (var item in Items)
         {
             builder.OpenComponent<Card>(0);
-            builder.SetKey(item.Id);
+            builder.SetKey(item.Name);
             builder.AddComponentParameter(1, nameof(Card.Model), item);
             builder.CloseComponent();
         }

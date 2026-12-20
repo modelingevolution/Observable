@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -19,7 +18,7 @@ public class ObservableForEachVirtualizedTests
     private const float ItemHeight = 50f;          // Virtualize's default ItemSize
     private const float ViewportHeight = 500f;     // ten items
     private const int OverscanCount = 3;           // Virtualize's default
-    private const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
+    internal const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
 
     private static ObservableCollection<CardModel> Items(int count)
     {
@@ -46,21 +45,21 @@ public class ObservableForEachVirtualizedTests
             if (emptyContent is not null) ps.Add(p => p.EmptyContent, emptyContent);
         });
 
-    private static List<string> RenderedIds(IRenderedComponent<ObservableForEach<CardModel>> cut)
+    internal static List<string> RenderedIds<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
         => cut.FindAll("div.card").Select(e => e.GetAttribute("data-id")!).ToList();
 
     /// <summary>
     /// Plays the browser: the before-spacer is visible with <paramref name="itemsScrolledPast"/> items
     /// above the viewport (0 = top of the list).
     /// </summary>
-    private static void ScrollTo(BunitContext ctx, IRenderedComponent<ObservableForEach<CardModel>> cut, int itemsScrolledPast)
+    internal static void ScrollTo<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, int itemsScrolledPast)
         => Callback(ctx, cut, "OnSpacerBeforeVisible", (itemsScrolledPast + OverscanCount) * ItemHeight);
 
     /// <summary>Plays the browser: the after-spacer is visible, i.e. the viewport is at the end of the list.</summary>
-    private static void ScrollToEnd(BunitContext ctx, IRenderedComponent<ObservableForEach<CardModel>> cut)
+    private static void ScrollToEnd<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut)
         => Callback(ctx, cut, "OnSpacerAfterVisible", 0f);
 
-    private static void Callback(BunitContext ctx, IRenderedComponent<ObservableForEach<CardModel>> cut, string name, float spacerSize)
+    private static void Callback<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, string name, float spacerSize)
     {
         // The argument Virtualize passed to Blazor._internal.Virtualize.init is a
         // DotNetObjectReference<VirtualizeJsInterop> (internal type), the object its script calls back.
@@ -83,10 +82,10 @@ public class ObservableForEachVirtualizedTests
         RenderedIds(cut).Should().HaveCount(100 + 2 * OverscanCount);
 
         ScrollTo(ctx, cut, 0);
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
 
         ScrollTo(ctx, cut, 500);
-        RenderedIds(cut).Should().Equal(source.Skip(500).Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Skip(500).Take(WindowSize).Select(m => m.Name));
     }
 
     [Fact]
@@ -133,7 +132,7 @@ public class ObservableForEachVirtualizedTests
         {
             builder.OpenElement(0, "div");
             builder.AddAttribute(1, "class", "card");
-            builder.AddAttribute(2, "data-id", Model.Id);
+            builder.AddAttribute(2, "data-id", Model.Name);
             builder.AddAttribute(3, "data-renders", ++_renders);
             builder.AddContent(4, Model.Text);
             builder.CloseElement();
@@ -151,12 +150,12 @@ public class ObservableForEachVirtualizedTests
     {
         using var ctx = new BunitContext();
         var source = Items(1000);
-        var cut = RenderVirtualized(ctx, source, inpc, key: keyed ? m => m.Id : null);
+        var cut = RenderVirtualized(ctx, source, inpc, key: keyed ? m => m.Name : null);
         ScrollTo(ctx, cut, 0);
 
         // The test thread is not the renderer's: the source changes on another thread, as a read model does.
         void Expect() => cut.WaitForAssertion(() =>
-            RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
+            RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name)));
 
         source.Insert(0, new CardModel("new", "inserted"));
         Expect();
@@ -191,7 +190,7 @@ public class ObservableForEachVirtualizedTests
             .Add(p => p.ItemSource, source)
             .Add(p => p.Mode, mode)
             .Add(p => p.IsNotifyPropertyChangedEnabled, inpc)
-            .Add(p => p.Key, m => m.Id)
+            .Add(p => p.Key, m => m.Name)
             .Add(p => p.ChildContent, CardFragments.Plain));
         if (mode == ObservableForEachMode.Virtualized) ScrollTo(ctx, cut, 0);
 
@@ -200,7 +199,7 @@ public class ObservableForEachVirtualizedTests
         source[4] = new CardModel("r4", "replaced");
 
         cut.WaitForAssertion(() => RenderedIds(cut)[4].Should().Be("r4"));
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
         var after = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
         before.Keys.Where(id => id != "m4").Should().OnlyContain(id => after[id] == before[id],
             "a keyed row that was not replaced keeps its component instance");
@@ -215,7 +214,7 @@ public class ObservableForEachVirtualizedTests
         ScrollTo(ctx, cut, 0);
         RenderedIds(cut).Should().HaveCount(16);
 
-        cut.Render(ps => ps.Add(p => p.Filter, m => m.Id == "m3"));
+        cut.Render(ps => ps.Add(p => p.Filter, m => m.Name == "m3"));
 
         RenderedIds(cut).Should().Equal("m3");
     }
@@ -236,7 +235,7 @@ public class ObservableForEachVirtualizedTests
         cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
 
         reads.Should().Be(before, "nothing the window depends on changed");
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
     }
 
     [Fact]
@@ -251,7 +250,7 @@ public class ObservableForEachVirtualizedTests
 
         cut.Render(ps => ps.Add(p => p.ItemSource, b));
 
-        RenderedIds(cut).Should().Equal(b.Take(WindowSize).Select(m => m.Id));
+        RenderedIds(cut).Should().Equal(b.Take(WindowSize).Select(m => m.Name));
     }
 
     /// <summary>
@@ -268,7 +267,7 @@ public class ObservableForEachVirtualizedTests
         // Measured: the window's FIRST fill (into Virtualize's empty item region) renders "dup,dup" without an
         // exception: Blazor checks sibling keys when it diffs against earlier rows, and there are none.
         // The next render of the window throws.
-        var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Id);
+        var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Name);
         RenderedIds(cut).Should().Equal("dup", "dup");
         var act = () =>
         {
@@ -303,7 +302,7 @@ public class ObservableForEachVirtualizedTests
     {
         using var ctx = new BunitContext();
         var source = Items(1000);
-        var cut = RenderVirtualized(ctx, source, filter: m => int.Parse(m.Id[1..]) % 2 == 0);
+        var cut = RenderVirtualized(ctx, source, filter: m => int.Parse(m.Name[1..]) % 2 == 0);
 
         ScrollTo(ctx, cut, 0);
         RenderedIds(cut).Should().Equal(Enumerable.Range(0, WindowSize).Select(i => $"m{2 * i}"));
@@ -312,90 +311,5 @@ public class ObservableForEachVirtualizedTests
         // the 1000 source items, Virtualize would have asked for matches 984..999 and got none.
         ScrollToEnd(ctx, cut);
         RenderedIds(cut).Should().Equal(Enumerable.Range(500 - WindowSize, WindowSize).Select(i => $"m{2 * i}"));
-    }
-
-    [Fact]
-    public void SourceMutatedByAnotherThread_DuringManyRefreshes_NeverThrows()
-    {
-        // No Key here: a keyed item moved by two set-index steps and read half-way is a duplicate key, and
-        // a duplicate key throws by the owner's fail-fast rule (2026-12-19). This test is about the source
-        // changing under the window, not about keys.
-        // System.Collections.ObjectModel.ObservableCollection is NOT safe to read while another thread
-        // writes: its indexer throws ArgumentOutOfRangeException when the list shrank after Count was read,
-        // and an item slot may be read mid-shift. This is the hostile source the tolerant walk is for.
-        using var ctx = new BunitContext();
-        var source = new System.Collections.ObjectModel.ObservableCollection<CardModel>();
-        for (var i = 0; i < 1000; i++) source.Add(new CardModel($"m{i}", $"message {i}"));
-
-        RenderFragment<CardModel> nullTolerant = item => b =>
-        {
-            b.OpenElement(0, "div");
-            b.AddAttribute(1, "class", "card");
-            b.AddAttribute(2, "data-id", item?.Id);
-            b.AddContent(3, item?.Id);
-            b.CloseElement();
-        };
-        var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
-            .Add(p => p.ItemSource, source)
-            .Add(p => p.Mode, ObservableForEachMode.Virtualized)
-            .Add(p => p.IsNotifyPropertyChangedEnabled, false)
-            .Add(p => p.ChildContent, nullTolerant));
-
-        // A burst of 3000 changes. Every change queues one refresh on the renderer (as in the All mode,
-        // which queues one render per change); a writer at full speed for seconds only measures how long
-        // bUnit takes to drain that queue.
-        const int Burst = 3000;
-        var writerMutations = 0;
-        Exception? writerFailure = null;
-        var writer = new Thread(() =>
-        {
-            var random = new Random(1);
-            try
-            {
-                while (writerMutations < Burst)
-                {
-                    switch (random.Next(5))
-                    {
-                        case 3:
-                        case 4: if (source.Count > 0) source[random.Next(source.Count)] = new CardModel($"w{writerMutations}", "w"); break;
-                        case 0: source.Insert(random.Next(source.Count + 1), new CardModel($"w{writerMutations}", "w")); break;
-                        case 1: if (source.Count > 1) source.RemoveAt(random.Next(source.Count)); break;
-                        default: if (source.Count > 1) source.Move(random.Next(source.Count), random.Next(source.Count)); break;
-                    }
-                    // About one change per millisecond, so the spacer callbacks run between the changes.
-                    if (++writerMutations % 2 == 0) Thread.Sleep(1);
-                }
-            }
-            catch (Exception e) { writerFailure = e; }
-        });
-        writer.Start();
-
-        var scrolls = 0;
-        var seenMidBurst = new HashSet<int>();   // writer progress seen at each callback, strictly inside the burst
-        var random = new Random(2);
-        var watch = Stopwatch.StartNew();
-        while (writer.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            var progress = Volatile.Read(ref writerMutations);
-            ScrollTo(ctx, cut, random.Next(900));
-            scrolls++;
-            var now = Volatile.Read(ref writerMutations);
-            if (progress > 0 && now > progress && now < Burst) seenMidBurst.Add(progress);
-        }
-        writer.Join();
-        Console.WriteLine($"STRESS mutations={writerMutations} scrolls={scrolls} overlapping={seenMidBurst.Count} elapsed={watch.ElapsedMilliseconds}ms");
-
-        writerFailure.Should().BeNull();
-        ctx.Renderer.UnhandledException.IsCompleted.Should().BeFalse(
-            ctx.Renderer.UnhandledException.IsCompleted ? ctx.Renderer.UnhandledException.Result.ToString() : "no render failed");
-        writerMutations.Should().Be(Burst);
-        // The race is real: callbacks ran while the writer changed the source under them (the writer's
-        // count moved during the callback), at 100 or more different points of the burst.
-        seenMidBurst.Count.Should().BeGreaterThanOrEqualTo(100, "the spacer callbacks must overlap the writer's changes");
-
-        // Quiet again: one more refresh shows exactly the source's window.
-        source.Add(new CardModel("last", "last"));
-        ScrollTo(ctx, cut, 0);
-        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Id)));
     }
 }

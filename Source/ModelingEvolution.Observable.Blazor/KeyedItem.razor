@@ -10,8 +10,8 @@
     KeyedItem gives the loop a direct child of its own to key. It renders no element and no attribute
     of its own, so the consumer's markup is unchanged.
 
-    It is only rendered when ObservableForEach.Key is set; with Key null the loop body is exactly
-    what it always was.
+    It is only rendered when the rows are keyed (ObservableForEach.Key is set, or the item type has an
+    Id); otherwise the loop body is exactly what it always was.
 *@
 @ChildContent
 
