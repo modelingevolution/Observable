@@ -50,6 +50,9 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
 
     private TaskCompletionSource? _rendered;
 
+    // The item references drawn by the render in progress; empty between renders (it holds no item alive).
+    private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
+
     [Inject]
     private IJSRuntime JSRuntime { get; set; } = default!;
 
@@ -61,17 +64,13 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     [Parameter, EditorRequired]
     public IReadOnlyList<TItem> Items { get; set; } = default!;
 
-    /// <summary>Gets or sets how many items are drawn above and below the viewport.</summary>
-    [Parameter]
-    public int OverscanCount { get; set; } = 3;
+    // The copy's parameters as constants (no caller sets them; the reviewer 2026-12-21): the items drawn above and below the viewport, the
+    // spacers' tag, the most items drawn (beside the overscan) whatever height the viewport reports.
+    private const int OverscanCount = 3;
 
-    /// <summary>Gets or sets the tag name of the two spacer elements.</summary>
-    [Parameter]
-    public string SpacerElement { get; set; } = "div";
+    private const string SpacerElement = "div";
 
-    /// <summary>Gets or sets the maximum number of items drawn (beside the overscan), whatever height the viewport reports.</summary>
-    [Parameter]
-    public int MaxItemCount { get; set; } = 100;
+    private const int MaxItemCount = 100;
 
     /// <summary>
     /// The items changed (an add, a delete, a group folding): computes the heights' running sum again and draws the window again. Called on the
@@ -149,17 +148,27 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         if (ChildContent is { } template)
         {
             var items = Items;
-            for (var i = first; i < last; i++)
+            try
             {
-                TItem item;
-                try
+                for (var i = first; i < last; i++)
                 {
-                    item = items[i];
+                    TItem item;
+                    try
+                    {
+                        item = items[i];
+                    }
+                    // A writer on another thread shrank the list under this render: stop quietly; its change brings the next render.
+                    catch (ArgumentOutOfRangeException) { break; }
+                    catch (IndexOutOfRangeException) { break; }
+                    // The same item read twice in one render (a writer inserted or removed ahead of the walk) is drawn once: a keyed
+                    // repeat would be a duplicate key (the owner 2026-12-19, "1. Skip"). Value-type items have no identity to compare.
+                    if (item is not null && !typeof(TItem).IsValueType && !_drawn.Add(item)) continue;
+                    template(item)(builder);
                 }
-                // A writer on another thread shrank the list under this render: stop quietly; its change brings the next render.
-                catch (ArgumentOutOfRangeException) { break; }
-                catch (IndexOutOfRangeException) { break; }
-                template(item)(builder);
+            }
+            finally
+            {
+                _drawn.Clear();
             }
         }
         builder.CloseRegion();
@@ -222,7 +231,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
             return changed;
         }
         var first = Math.Max(0, IndexAt(top) - OverscanCount);
-        var last = Math.Min(_count, IndexAt(top + height) + 1 + OverscanCount);
+        var last = Math.Min(_count, IndexBefore(top + height) + 1 + OverscanCount);
         var cap = MaxItemCount + 2 * OverscanCount;
         if (last - first > cap) last = first + cap;
         if (first == _first && last == _last) return false;
@@ -240,6 +249,21 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         {
             var mid = (lo + hi + 1) / 2;
             if (_prefix[mid] <= offset) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    // The last item that starts ABOVE the offset (the largest i with _prefix[i] < offset): the viewport's bottom edge is exclusive, so an item
+    // starting exactly at it is not counted as visible.
+    private int IndexBefore(double offset)
+    {
+        int lo = 0, hi = _count - 1;
+        if (offset <= 0) return 0;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (_prefix[mid] < offset) lo = mid;
             else hi = mid - 1;
         }
         return lo;

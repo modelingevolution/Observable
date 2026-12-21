@@ -131,7 +131,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void ItemWithId_NoKey_InsertInMiddle_KeepsInstances(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards(5, i => new IdCard($"m{i}", $"message {i}"));
         var cut = RenderList(ctx, source, inpc);
 
@@ -143,7 +143,7 @@ public class ObservableForEachIdTests
     public void ItemWithId_NoKey_Virtualized_InsertInMiddle_KeepsInstances(bool inpc)
     {
         // bUnit's first render reports a huge viewport, so all 20 rows are in the window.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards(20, i => new IdCard($"m{i}", $"message {i}"));
         var cut = RenderList(ctx, source, inpc, ObservableForEachMode.Virtualized);
 
@@ -157,7 +157,7 @@ public class ObservableForEachIdTests
     public void ExplicitKey_WinsOverId(bool inpc)
     {
         // Both Ids are "dup": keyed by Id this throws; keyed by the explicit (unique) Key it renders.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<IdCard> { new("dup", "a"), new("dup", "b") };
 
         var cut = RenderList(ctx, source, inpc, key: m => m.Text);
@@ -171,7 +171,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void DuplicateId_NoKey_Throws(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<IdCard> { new("dup", "a"), new("dup", "b") };
 
         var act = () => RenderList(ctx, source, inpc);
@@ -185,7 +185,7 @@ public class ObservableForEachIdTests
     {
         // As ObservableForEachVirtualizedTests.DuplicateKeys_InTheWindow_Throw pins: the first fill of the
         // window does not throw, the next render of the window does.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<IdCard> { new("dup", "a"), new("dup", "b") };
         var cut = RenderList(ctx, source, inpc, ObservableForEachMode.Virtualized);
         Names(cut).Should().Equal("dup", "dup");
@@ -207,7 +207,7 @@ public class ObservableForEachIdTests
     public void NullId_RowIsUnkeyed(bool inpc)
     {
         // Two null Ids would be a duplicate key if null were a key.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<IdCard> { new(null!, "a"), new("m1", "b"), new(null!, "c") };
 
         var cut = RenderList(ctx, source, inpc);
@@ -220,7 +220,7 @@ public class ObservableForEachIdTests
     {
         // The tolerant index walk can hand a row a null item while another thread shifts the source
         // (ObservableForEachVirtualizedTests.SourceMutatedByAnotherThread_... renders such rows).
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<IdCard?> { new("m0", "a"), null, new("m2", "c") };
         RenderFragment<IdCard?> nullTolerant = item => b => b.AddMarkupContent(0, $"<p>{item?.Text ?? "null"}</p>");
 
@@ -236,7 +236,7 @@ public class ObservableForEachIdTests
     public void IdHiddenWithNew_UsesTheMostDerivedId(bool inpc)
     {
         // Every inherited string Id is "dup" (it would throw); the int Ids that hide it are unique.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards(5, i => new RenumberedCard("dup", $"message {i}", i));
         RenderFragment<RenumberedCard> byNumber = item => b =>
         {
@@ -256,7 +256,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void ItemTypeIsAnInterfaceDeclaringId_KeyedById(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards<IIdentifiedCard>(5, i => new IdCard($"m{i}", $"message {i}"));
         var cut = RenderList(ctx, source, inpc);
 
@@ -267,7 +267,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void ItemTypeIsAnInterfaceInheritingId_KeyedById(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards<IChildCard>(5, i => new IdCard($"m{i}", $"message {i}"));
         var cut = RenderList(ctx, source, inpc);
 
@@ -279,7 +279,7 @@ public class ObservableForEachIdTests
     public void ItemTypeIsABaseTypeDeclaringId_KeyedByItsId(bool inpc)
     {
         // The items are RenumberedCards with one int Id (7) each; the list's item type IdCard reads the string Id.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards<IdCard>(5, i => new RenumberedCard($"m{i}", $"message {i}", 7));
         var cut = RenderList(ctx, source, inpc);
 
@@ -292,7 +292,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void ValueTypeId_KeyedById(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = Cards(5, i => new NumberedCard($"m{i}", $"message {i}", new CardNumber(i)));
         var cut = RenderList(ctx, source, inpc);
 
@@ -312,11 +312,12 @@ public class ObservableForEachIdTests
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    /// <summary>Renders again and, in Virtualized, reads the window again: a new Filter does both.</summary>
+    /// <summary>Renders again and, in Virtualized, reads the window again: a parameter set does both (the virtualized list computes its sums
+    /// again and draws its window on every parameter set; Virtualized mode takes no Filter since our own list).</summary>
     internal static void RenderAgain<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
     {
-        var pass = new object();
-        cut.Render(ps => ps.Add(p => p.Filter, _ => pass is not null));
+        var source = cut.Instance.ItemSource;
+        cut.Render(ps => ps.Add(p => p.ItemSource, source));
     }
 
     public static TheoryData<ObservableForEachMode, bool> ModesAndBranches => new()
@@ -329,7 +330,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(ModesAndBranches))]
     public void SameItemTwiceInOneWalk_Keyed_IsDrawnOnce(ObservableForEachMode mode, bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         IdCard a = new("a", "a"), b = new("b", "b"), c = new("c", "c");
         var source = new SwappableList<IdCard>([a, b, c]);
         var cut = RenderList(ctx, source, inpc, mode);
@@ -345,7 +346,7 @@ public class ObservableForEachIdTests
     [MemberData(nameof(Branches))]
     public void SameItemTwiceInOneWalk_Unkeyed_IsDrawnTwice_AsBefore(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         CardModel a = new("a", "a"), b = new("b", "b"), c = new("c", "c");
         var source = new SwappableList<CardModel>([a, b, c]);
         var cut = RenderList(ctx, source, inpc);
@@ -363,7 +364,7 @@ public class ObservableForEachIdTests
 
     private static void RendersUnkeyed<TItem>(Func<string, TItem> card, bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new ObservableCollection<TItem> { card("a"), card("b") };
 
         var cut = RenderList(ctx, source, inpc);

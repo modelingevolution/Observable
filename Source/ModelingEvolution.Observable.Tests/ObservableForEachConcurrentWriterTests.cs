@@ -29,7 +29,7 @@ public class ObservableForEachConcurrentWriterTests
     {
         // Measured by the PR #2 review: keyed by Id, 16 to 20 of 20 such runs threw a duplicate key.
         const int Size = 40, Mutations = 3000;
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         IList<IdCard> source = libraryCollection
             ? new ObservableCollection<IdCard>()
             : new System.Collections.ObjectModel.ObservableCollection<IdCard>();
@@ -78,7 +78,7 @@ public class ObservableForEachConcurrentWriterTests
         // System.Collections.ObjectModel.ObservableCollection is NOT safe to read while another thread
         // writes: its indexer throws ArgumentOutOfRangeException when the list shrank after Count was read,
         // and an item slot may be read mid-shift. This is the hostile source the tolerant walk is for.
-        using var ctx = new BunitContext();
+        using var ctx = ObservableForEachVirtualizedTests.NewContext();
         var source = new System.Collections.ObjectModel.ObservableCollection<IdCard>();
         for (var i = 0; i < 1000; i++) source.Add(new IdCard($"m{i}", $"message {i}"));
 

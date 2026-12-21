@@ -12,8 +12,11 @@ namespace ModelingEvolution.Observable.Tests;
 /// It has no property named <c>Id</c>, so ObservableForEach keys it only when a <c>Key</c> is given;
 /// the types below add an <c>Id</c> to test keying by convention.
 /// </summary>
-public class CardModel : INotifyPropertyChanged
+public class CardModel : INotifyPropertyChanged, ModelingEvolution.Observable.Blazor.IVirtualItem
 {
+    /// <summary>Virtualized mode lays out the cards it does not draw by their height: every card is 50 px here.</summary>
+    public double Height => 50;
+
     private string _text;
 
     private static int _nextSeq;

@@ -1,5 +1,4 @@
 ﻿@using System.Collections.Specialized
-@using Microsoft.AspNetCore.Components.Web.Virtualization
 @using ModelingEvolution.Observable.Blazor.Virtualization
 
 @typeparam TItem
@@ -9,7 +8,7 @@
 {
     @EmptyContent
 }
-else if (Mode == ObservableForEachMode.Virtualized && KnowsItsHeight)
+else if (Mode == ObservableForEachMode.Virtualized)
 {
     @* OUR OWN virtualized list (the owner 2026-12-21): items that know their height (IVirtualItem) are laid out by the exact sum of their
        heights; ScrollToIndexAsync lands exactly. The same keyed / observed item bodies as below. *@
@@ -34,32 +33,6 @@ else if (Mode == ObservableForEachMode.Virtualized && KnowsItsHeight)
             <KeyedItem @key="_rowKey(item)">@ChildContent(item)</KeyedItem>
         }
     </VirtualizedList>
-}
-else if (Mode == ObservableForEachMode.Virtualized)
-{
-    @* Virtualize invokes the item template straight into its own region, so the @key below is set
-       among sibling items exactly as in the loops of the All mode. *@
-    <Virtualize @ref="_virtualize" TItem="TItem" ItemsProvider="ProvideWindow" Context="item">
-        @if (IsNotifyPropertyChangedEnabled)
-        {
-            if (_rowKey is null)
-            {
-                <Observable Source="@item">  @ChildContent(item) </Observable>
-            }
-            else
-            {
-                <Observable @key="_rowKey(item)" Source="@item">  @ChildContent(item) </Observable>
-            }
-        }
-        else if (_rowKey is null)
-        {
-            @ChildContent(item)
-        }
-        else
-        {
-            <KeyedItem @key="_rowKey(item)">@ChildContent(item)</KeyedItem>
-        }
-    </Virtualize>
 }
 else if (IsNotifyPropertyChangedEnabled)
 {
@@ -93,13 +66,10 @@ else
 @code {
 
     private IReadOnlyList<TItem> _itemSource = default!;
-    private Virtualize<TItem>? _virtualize;
-    private VirtualizedList<TItem>? _list;        // our own list: Virtualized mode over items that know their height
+    private VirtualizedList<TItem>? _list;        // Virtualized mode: our own list (items that know their height)
 
-    // Items that know their height (IVirtualItem) take our own virtualized list; any other item type keeps the framework's Virtualize.
+    // Virtualized mode lays out the items it does not draw by their heights: the item type must be an IVirtualItem.
     private static readonly bool KnowsItsHeight = typeof(IVirtualItem).IsAssignableFrom(typeof(TItem));
-    private IReadOnlyList<TItem>? _shownSource;   // Virtualized: the source and filter the window was read with
-    private Predicate<TItem>? _shownFilter;
     private bool _disposed;
     private Func<TItem, object?>? _rowKey;       // Key, else the item's Id, else null: rows unkeyed
     private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
@@ -185,8 +155,6 @@ else
         if (_disposed) return;
         if (Mode == ObservableForEachMode.Virtualized && _list is { } list)
             _ = InvokeAsync(list.Refresh);   // an add, a delete, a fold: the heights' running sum is computed again
-        else if (Mode == ObservableForEachMode.Virtualized)
-            _ = InvokeAsync(RefreshWindowAsync);
         else
             _ = InvokeAsync(StateHasChanged);
     }
@@ -194,36 +162,16 @@ else
     protected override void OnParametersSet()
     {
         _rowKey = Key ?? ItemId<TItem>.Get;
-        if (Mode == ObservableForEachMode.Virtualized && KnowsItsHeight && Filter is not null)
+        if (Mode != ObservableForEachMode.Virtualized) return;
+        if (!KnowsItsHeight)
             throw new NotSupportedException(
-                $"{nameof(ObservableForEach<TItem>)}: Virtualized mode over items that know their height takes no {nameof(Filter)}; give it the filtered list.");
+                $"{nameof(ObservableForEach<TItem>)}: Virtualized mode needs items that know their height: {typeof(TItem).Name} is not an {nameof(IVirtualItem)}.");
+        if (Filter is not null)
+            throw new NotSupportedException(
+                $"{nameof(ObservableForEach<TItem>)}: Virtualized mode takes no {nameof(Filter)}; give it the filtered list.");
     }
 
-    // A new ItemSource or Filter changes the rows; Virtualize does not see that through its provider.
-    // Any other parameter set (a parent render passes a new ChildContent every time) leaves the window as it is.
-    protected override async Task OnParametersSetAsync()
-    {
-        if (Mode != ObservableForEachMode.Virtualized || KnowsItsHeight
-            || (ReferenceEquals(ItemSource, _shownSource) && Filter == _shownFilter))
-            return;
-        _shownSource = ItemSource;
-        _shownFilter = Filter;
-        if (_virtualize is not null)
-            await _virtualize.RefreshDataAsync();
-    }
-
-    // Virtualize does not watch the source behind an ItemsProvider: it asks again only when told to.
-    // RefreshDataAsync reloads the window without rendering; StateHasChanged renders it (and switches
-    // to EmptyContent when the source became empty).
-    private async Task RefreshWindowAsync()
-    {
-        if (_disposed) return;
-        if (_virtualize is not null)
-            await _virtualize.RefreshDataAsync();
-        StateHasChanged();
-    }
-
-    // The rows of one render (All) or one window (Virtualized). The index walk (For) reads the same item twice
+    // The rows of one render (All). The index walk (For) reads the same item twice
     // when another thread inserts or removes ahead of it; keyed, that repeat is a duplicate @key and Blazor
     // throws. So keyed rows draw an item reference once per walk (owner 2026-12-19, "1. Skip"); two different
     // items with equal keys still throw. Unkeyed rows are walked as before. Value-type items have no reference
@@ -249,33 +197,15 @@ else
         }
     }
 
-    // The window Virtualize asks for, read by the same tolerant index walk as the All mode (For): the
-    // source may be changed by another thread while this runs, and a plain enumeration would throw.
-    // Virtualize's own Items mode enumerates the collection with Skip/Take, which is why a provider is used.
-    // The window is copied to a list because Virtualize enumerates the result later, while rendering.
-    private ValueTask<ItemsProviderResult<TItem>> ProvideWindow(ItemsProviderRequest request)
-    {
-        var window = new List<TItem>(request.Count);
-        var total = 0;
-        foreach (var item in Rows())
-        {
-            if (total >= request.StartIndex && window.Count < request.Count)
-                window.Add(item);
-            total++;
-        }
-        return ValueTask.FromResult(new ItemsProviderResult<TItem>(window, total));
-    }
-
     /// <summary>
-    /// Virtualized mode over items that know their height (<see cref="IVirtualItem"/>): brings the item at <paramref name="index"/> into the
-    /// page and into view, at its exact offset (<see cref="VirtualizedList{TItem}.ScrollToIndexAsync"/>). When the task completes the item is
-    /// in the page and in view. Any other mode or item type: <see cref="NotSupportedException"/>.
+    /// Virtualized mode: brings the item at <paramref name="index"/> into the page and into view, at its exact offset
+    /// (<see cref="VirtualizedList{TItem}.ScrollToIndexAsync"/>). When the task completes the item is in the page and in view. Mode All:
+    /// <see cref="NotSupportedException"/>.
     /// </summary>
     public Task ScrollToIndexAsync(int index, ScrollAlign align = ScrollAlign.Nearest)
         => _list is { } list
             ? list.ScrollToIndexAsync(index, align)
-            : throw new NotSupportedException(
-                $"{nameof(ScrollToIndexAsync)} needs {nameof(ObservableForEachMode.Virtualized)} mode over items that know their height ({nameof(IVirtualItem)}).");
+            : throw new NotSupportedException($"{nameof(ScrollToIndexAsync)} needs {nameof(ObservableForEachMode.Virtualized)} mode.");
 
     // The component subscribes to the source's CollectionChanged in the ItemSource setter. Without this Dispose,
     // binding a PROCESS-LIFETIME source (a singleton read model's collection) permanently roots the component's

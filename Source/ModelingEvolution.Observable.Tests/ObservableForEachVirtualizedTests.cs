@@ -8,16 +8,26 @@ namespace ModelingEvolution.Observable.Tests;
 /// <summary>
 /// <see cref="ObservableForEach{TItem}"/> with <c>Mode = Virtualized</c>.
 ///
-/// bUnit has no browser, so there is no scroll and no IntersectionObserver. bUnit's built-in handler for
-/// <c>Blazor._internal.Virtualize.init</c> answers the first render with a huge viewport; after that
-/// these tests play the browser's part by calling the same JS-invokable callbacks Virtualize's script
-/// calls (<c>OnSpacerBeforeVisible</c> / <c>OnSpacerAfterVisible</c>) with a viewport of 500 px.
+/// Since our own virtualized list (2026-12-21) the mode is <see cref="Blazor.Virtualization.VirtualizedList{TItem}"/> over items that know
+/// their height (the cards are 50 px). bUnit has no browser, so there is no scroll and no IntersectionObserver: the first render draws
+/// MaxItemCount (100) + 2 x overscan items; after that these tests play the script's part by calling the list's JS-invokable callbacks
+/// (<c>OnSpacerBeforeVisible</c> / <c>OnSpacerAfterVisible</c>) with a viewport of 500 px.
 /// </summary>
 public class ObservableForEachVirtualizedTests
 {
-    private const float ItemHeight = 50f;          // Virtualize's default ItemSize
+    private const float ItemHeight = 50f;          // CardModel.Height
     private const float ViewportHeight = 500f;     // ten items
-    private const int OverscanCount = 3;           // Virtualize's default
+    private const int OverscanCount = 3;           // the list's overscan
+    private const string Module = "./_content/ModelingEvolution.Observable.Blazor/virtualization.js";
+
+    // A context whose JS runtime answers the list's script module (loose: every call is recorded, none answers anything).
+    internal static BunitContext NewContext()
+    {
+        var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+        return ctx;
+    }
     internal const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
 
     private static ObservableCollection<CardModel> Items(int count)
@@ -61,12 +71,13 @@ public class ObservableForEachVirtualizedTests
 
     private static void Callback<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, string name, float spacerSize)
     {
-        // The argument Virtualize passed to Blazor._internal.Virtualize.init is a
-        // DotNetObjectReference<VirtualizeJsInterop> (internal type), the object its script calls back.
-        var reference = ctx.JSInterop.Invocations["Blazor._internal.Virtualize.init"].Last().Arguments[0]!;
+        // The argument the list passed to its module's init is a DotNetObjectReference<VirtualizedListJsInterop> (internal type), the object
+        // its script calls back.
+        var module = ctx.JSInterop.SetupModule(Module);
+        var reference = module.Invocations.Where(i => i.Identifier == "init").Last().Arguments[0]!;
         var interop = reference.GetType().GetProperty("Value")!.GetValue(reference)!;
         var callback = interop.GetType().GetMethod(name)!;
-        // spacerSeparation = the height of the items now rendered, so Virtualize keeps its 50 px item size.
+        // spacerSeparation is passed as the script passes it; the list does not use it (it knows every item's height).
         var separation = cut.FindAll("div.card").Count * ItemHeight;
         cut.InvokeAsync(() => callback.Invoke(interop, [spacerSize, separation, ViewportHeight])).GetAwaiter().GetResult();
     }
@@ -74,11 +85,11 @@ public class ObservableForEachVirtualizedTests
     [Fact]
     public void ThousandItems_RendersOnlyTheWindowAroundTheViewport()
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = Items(1000);
 
         var cut = RenderVirtualized(ctx, source);
-        // bUnit's handler reports a huge viewport; Virtualize caps the window at MaxItemCount (100) + 2 x overscan.
+        // Before the script reports a viewport the list draws MaxItemCount (100) + 2 x overscan.
         RenderedIds(cut).Should().HaveCount(100 + 2 * OverscanCount);
 
         ScrollTo(ctx, cut, 0);
@@ -93,7 +104,7 @@ public class ObservableForEachVirtualizedTests
     {
         // bUnit's RenderCount also counts the renders of a component's descendants, so it cannot tell
         // "this item was redrawn" from "the list was redrawn". Each card writes its own render count instead.
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = Items(1000);
         var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
             .Add(p => p.ItemSource, source)
@@ -148,7 +159,7 @@ public class ObservableForEachVirtualizedTests
     [MemberData(nameof(Shapes))]
     public void AddRemoveMove_AreShownAfterTheChange(bool inpc, bool keyed)
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = Items(1000);
         var cut = RenderVirtualized(ctx, source, inpc, key: keyed ? m => m.Name : null);
         ScrollTo(ctx, cut, 0);
@@ -184,7 +195,7 @@ public class ObservableForEachVirtualizedTests
     [MemberData(nameof(ModesAndShapes))]
     public void ReplaceAtIndex_ShowsTheNewItem_OtherRowsKeepTheirInstance(ObservableForEachMode mode, bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = Items(mode == ObservableForEachMode.All ? WindowSize : 1000);
         var cut = ctx.Render<ObservableForEach<CardModel>>(ps => ps
             .Add(p => p.ItemSource, source)
@@ -206,42 +217,9 @@ public class ObservableForEachVirtualizedTests
     }
 
     [Fact]
-    public void FilterChanged_ShowsOnlyTheNewMatches()
-    {
-        using var ctx = new BunitContext();
-        var source = Items(20);
-        var cut = RenderVirtualized(ctx, source);
-        ScrollTo(ctx, cut, 0);
-        RenderedIds(cut).Should().HaveCount(16);
-
-        cut.Render(ps => ps.Add(p => p.Filter, m => m.Name == "m3"));
-
-        RenderedIds(cut).Should().Equal("m3");
-    }
-
-    [Fact]
-    public void ParentRerender_WithSameSourceAndFilter_DoesNotReadTheSourceAgain()
-    {
-        // The window is read through Filter, so its calls count the reads of the source.
-        using var ctx = new BunitContext();
-        var source = Items(1000);
-        var reads = 0;
-        Predicate<CardModel> counting = _ => { reads++; return true; };
-        var cut = RenderVirtualized(ctx, source, filter: counting);
-        ScrollTo(ctx, cut, 0);
-        var before = reads;
-
-        cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
-        cut.Render(ps => ps.Add(p => p.ItemSource, source).Add(p => p.Filter, counting));
-
-        reads.Should().Be(before, "nothing the window depends on changed");
-        RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
-    }
-
-    [Fact]
     public void ItemSourceReplacedByAnotherCollection_ShowsTheNewCollection()
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var a = new ObservableCollection<CardModel>();
         var b = new ObservableCollection<CardModel>();
         for (var i = 0; i < 20; i++) { a.Add(new CardModel($"a{i}", "a")); b.Add(new CardModel($"b{i}", "b")); }
@@ -261,17 +239,17 @@ public class ObservableForEachVirtualizedTests
     [MemberData(nameof(Branches))]
     public void DuplicateKeys_InTheWindow_Throw(bool inpc)
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = new ObservableCollection<CardModel> { new("dup", "a"), new("dup", "b") };
 
-        // Measured: the window's FIRST fill (into Virtualize's empty item region) renders "dup,dup" without an
+        // Measured: the window's FIRST fill (into the list's empty item region) renders "dup,dup" without an
         // exception: Blazor checks sibling keys when it diffs against earlier rows, and there are none.
         // The next render of the window throws.
         var cut = RenderVirtualized(ctx, source, inpc, key: m => m.Name);
         RenderedIds(cut).Should().Equal("dup", "dup");
         var act = () =>
         {
-            ScrollTo(ctx, cut, 0);   // the browser reports the viewport; Virtualize re-renders the window
+            cut.Render(ps => ps.Add(p => p.ItemSource, source));   // the next render of the window (a parent render)
             if (ctx.Renderer.UnhandledException.IsCompleted) throw ctx.Renderer.UnhandledException.Result;
         };
 
@@ -280,10 +258,34 @@ public class ObservableForEachVirtualizedTests
 
     public static TheoryData<bool> Branches => new() { true, false };
 
+    /// <summary>Virtualized mode takes no Filter (a filtered walk would need a copy of the items; the owner 2026-12-19: no snapshot copies):
+    /// it says so and what to do, instead of drawing a wrong list.</summary>
+    [Fact]
+    public void A_filter_in_virtualized_mode_is_refused_with_what_to_do()
+    {
+        using var ctx = NewContext();
+        var act = () => RenderVirtualized(ctx, Items(10), filter: m => m.Name == "m3");
+        act.Should().Throw<NotSupportedException>().WithMessage("*takes no Filter*give it the filtered list*");
+    }
+
+    public sealed record Plain(string Name);
+
+    /// <summary>Virtualized mode lays out by the items' heights: an item type that does not know its height is refused at the first render.</summary>
+    [Fact]
+    public void An_item_type_that_does_not_know_its_height_is_refused()
+    {
+        using var ctx = NewContext();
+        var act = () => ctx.Render<ObservableForEach<Plain>>(ps => ps
+            .Add(p => p.ItemSource, new List<Plain> { new("a") })
+            .Add(p => p.Mode, ObservableForEachMode.Virtualized)
+            .Add(p => p.ChildContent, _ => _ => { }));
+        act.Should().Throw<NotSupportedException>().WithMessage("*Plain is not an IVirtualItem*");
+    }
+
     [Fact]
     public void EmptyContent_ShownWhenSourceEmpties_ItemsBackWhenRefilled()
     {
-        using var ctx = new BunitContext();
+        using var ctx = NewContext();
         var source = Items(30);
         RenderFragment empty = b => b.AddMarkupContent(0, "<p class=\"empty\">none</p>");
         var cut = RenderVirtualized(ctx, source, emptyContent: empty);
@@ -297,19 +299,4 @@ public class ObservableForEachVirtualizedTests
         cut.FindAll("p.empty").Should().BeEmpty();
     }
 
-    [Fact]
-    public void Filter_IsHonoured_AndTotalCountsOnlyMatches()
-    {
-        using var ctx = new BunitContext();
-        var source = Items(1000);
-        var cut = RenderVirtualized(ctx, source, filter: m => int.Parse(m.Name[1..]) % 2 == 0);
-
-        ScrollTo(ctx, cut, 0);
-        RenderedIds(cut).Should().Equal(Enumerable.Range(0, WindowSize).Select(i => $"m{2 * i}"));
-
-        // At the end of the list the window is the LAST 16 of 500 matches: m968..m998. Had the total been
-        // the 1000 source items, Virtualize would have asked for matches 984..999 and got none.
-        ScrollToEnd(ctx, cut);
-        RenderedIds(cut).Should().Equal(Enumerable.Range(500 - WindowSize, WindowSize).Select(i => $"m{2 * i}"));
-    }
 }
