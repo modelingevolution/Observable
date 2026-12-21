@@ -129,11 +129,11 @@ public class ObservableCollectionView<TDst, TSrc> :
     private void Resort()
     {
         if (_comparer == null)
-        {
             Merge();
-            return;
-        }
-        SyncFiltered(VisibleSorted().ToList());
+        else
+            SyncFiltered(VisibleSorted().ToList());
+        // A writer may have removed an item this walk still Kept from its snapshot: drop it now.
+        ReleaseAllRemoved();
     }
 
     /// <summary>The kept items of the whole source that pass the filter, in comparer order.</summary>
@@ -258,7 +258,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     {
         foreach (TSrc oldSrc in removed)
         {
-            if (_kept.TryGetValue(new SourceKey(oldSrc), out TDst? dst) && _filter(dst))
+            if (_kept.TryGetValue(new SourceKey(oldSrc), out TDst? dst))
                 _filtered.Remove(dst);
             Release(oldSrc);
         }
