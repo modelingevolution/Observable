@@ -1,6 +1,5 @@
 ﻿using System.Collections;
 using System.Collections.Concurrent;
-using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 
@@ -129,72 +128,68 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     private void Resort()
     {
-        if (this._comparer == null)
+        if (_comparer == null)
         {
-            this.Merge();
+            Merge();
             return;
         }
-        List<TDst> target = this._internal
-            .Select<TSrc, TDst>(this.Keep)
-            .Where<TDst>((Func<TDst, bool>)(x => this._filter(x)))
-            .OrderBy<TDst, TDst>(x => x, this._comparer)
-            .ToList<TDst>();
-        this.SyncFiltered(target);
+        SyncFiltered(VisibleSorted().ToList());
     }
+
+    /// <summary>The kept items of the whole source that pass the filter, in comparer order.</summary>
+    private IEnumerable<TDst> VisibleSorted() => _internal.Select(Keep).Where(x => _filter(x)).OrderBy(x => x, _comparer);
+
+    private static bool IsSourceOf(TDst dst, TSrc src) => ReferenceEquals(dst.Source, src);
 
     private void SyncFiltered(List<TDst> target)
     {
         for (int i = 0; i < target.Count; ++i)
         {
-            if (i < this._filtered.Count && (object)this._filtered[i].Source == (object)target[i].Source)
+            if (i < _filtered.Count && IsSourceOf(_filtered[i], target[i].Source))
                 continue;
             int found = -1;
-            for (int j = i + 1; j < this._filtered.Count; ++j)
+            for (int j = i + 1; j < _filtered.Count; ++j)
             {
-                if ((object)this._filtered[j].Source == (object)target[i].Source)
+                if (IsSourceOf(_filtered[j], target[i].Source))
                 {
                     found = j;
                     break;
                 }
             }
             if (found >= 0)
-                this._filtered.Move(found, i);
+                _filtered.Move(found, i);
             else
-                this._filtered.Insert(i, target[i]);
+                _filtered.Insert(i, target[i]);
         }
-        while (this._filtered.Count > target.Count)
-            this._filtered.RemoveAt(this._filtered.Count - 1);
+        while (_filtered.Count > target.Count)
+            _filtered.RemoveAt(_filtered.Count - 1);
     }
 
     private void Merge()
     {
         int index = 0;
-        foreach (TSrc src in (IEnumerable<TSrc>)this._internal)
+        foreach (TSrc src in _internal)
         {
-            if (index < this._filtered.Count)
+            TDst dst = Keep(src);
+            if (index < _filtered.Count)
             {
-                TDst dst;
-                if (this._filter(dst = this.Keep(src)))
+                if (_filter(dst))
                 {
-                    if ((object)src != (object)this._filtered[index].Source)
-                        this._filtered.Insert(index, dst);
+                    if (!IsSourceOf(_filtered[index], src))
+                        _filtered.Insert(index, dst);
                     ++index;
                 }
-                else if ((object)src == (object)this._filtered[index].Source)
-                    this._filtered.RemoveAt(index);
+                else if (IsSourceOf(_filtered[index], src))
+                    _filtered.RemoveAt(index);
             }
-            else
+            else if (_filter(dst))
             {
-                TDst dst;
-                if (this._filter(dst = this.Keep(src)))
-                {
-                    this._filtered.Add(dst);
-                    ++index;
-                }
+                _filtered.Add(dst);
+                ++index;
             }
         }
-        while (index < this._filtered.Count)
-            this._filtered.RemoveAt(index);
+        while (index < _filtered.Count)
+            _filtered.RemoveAt(index);
     }
 
     /// <summary>Initializes a new instance that projects and observes the given source list.</summary>
@@ -202,125 +197,114 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <param name="src">The source list, which must implement <see cref="INotifyCollectionChanged"/>.</param>
     public ObservableCollectionView(Func<TSrc, TDst> convertItem, IList<TSrc> src)
     {
-        this._convertItem = convertItem;
-        this._internal = src;
-        this._filtered = new ObservableCollection<TDst>();
-        this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this.Keep));
-        if (!(src is INotifyCollectionChanged collectionChanged))
+        _convertItem = convertItem;
+        _internal = src;
+        _filtered = new ObservableCollection<TDst>();
+        _filtered.AddRange(_internal.Select(Keep));
+        if (src is not INotifyCollectionChanged collectionChanged)
             throw new ArgumentException("src must implement INotifyCollectionChanged");
-        collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.OnSrcCollectionChangesOnCollectionChanged);
-        this._filtered.CollectionChanged += (NotifyCollectionChangedEventHandler)((s, e) => this.ViewCollectionChanged(e));
-        ((INotifyPropertyChanged)this._filtered).PropertyChanged += (PropertyChangedEventHandler)((s, e) => this.ViewPropertyChanged(e));
-        this._filter = ObservableCollectionView<TDst, TSrc>._trueFilter;
+        collectionChanged.CollectionChanged += OnSrcCollectionChangesOnCollectionChanged;
+        _filtered.CollectionChanged += (_, e) => ViewCollectionChanged(e);
+        ((INotifyPropertyChanged)_filtered).PropertyChanged += (_, e) => ViewPropertyChanged(e);
+        _filter = _trueFilter;
     }
 
-    private void OnSrcCollectionChangesOnCollectionChanged(
-        object s,
-        NotifyCollectionChangedEventArgs e)
-    {
-        this.SourceCollectionChanged(e);
-    }
+    private void OnSrcCollectionChangesOnCollectionChanged(object? s, NotifyCollectionChangedEventArgs e) => SourceCollectionChanged(e);
 
-    private void ViewPropertyChanged(PropertyChangedEventArgs propertyChangedEventArgs)
-    {
-        PropertyChangedEventHandler propertyChanged = this.PropertyChanged;
-        if (propertyChanged == null)
-            return;
-        propertyChanged((object)this, propertyChangedEventArgs);
-    }
+    private void ViewPropertyChanged(PropertyChangedEventArgs propertyChangedEventArgs) => PropertyChanged?.Invoke(this, propertyChangedEventArgs);
 
-    private void ViewCollectionChanged(NotifyCollectionChangedEventArgs args)
-    {
-        NotifyCollectionChangedEventHandler collectionChanged = this.CollectionChanged;
-        if (collectionChanged == null)
-            return;
-        collectionChanged((object)this, args);
-    }
+    private void ViewCollectionChanged(NotifyCollectionChangedEventArgs args) => CollectionChanged?.Invoke(this, args);
 
     /// <summary>Gets a value indicating whether a filter is currently active.</summary>
-    public bool IsFiltered => this.Filter != null;
+    public bool IsFiltered => Filter != null;
 
     private void SourceCollectionChanged(NotifyCollectionChangedEventArgs args)
     {
-        if (args.Action == NotifyCollectionChangedAction.Add)
+        switch (args.Action)
         {
-            TDst[] array = args.NewItems.OfType<TSrc>().Select<TSrc, TDst>(this.Keep).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).ToArray<TDst>();
-            if (this._comparer != null)
-            {
-                foreach (TDst dst in array)
-                    this._filtered.InsertSorted(dst, this._comparer);
-            }
-            else if (!this.IsFiltered)
-            {
-                if (args.NewStartingIndex == this._filtered.Count)
-                {
-                    this._filtered.AddRange<TDst>((IEnumerable<TDst>)array);
-                }
-                else
-                {
-                    foreach (TDst dst in ((IEnumerable<TDst>)array).Reverse<TDst>())
-                        this._filtered.Insert(args.NewStartingIndex, dst);
-                }
-            }
-            else
-                this._filtered.AddRange<TDst>((IEnumerable<TDst>)array);
+            case NotifyCollectionChangedAction.Add:
+                SourceAdded(args.NewItems!.OfType<TSrc>().ToArray(), args.NewStartingIndex);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                SourceRemoved(args.OldItems!.OfType<TSrc>());
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                SourceReplaced(args.OldItems!.Cast<TSrc>().ToArray(), args.NewItems!.Cast<TSrc>().ToArray(), args.OldStartingIndex);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                SourceReset();
+                break;
         }
-        else if (args.Action == NotifyCollectionChangedAction.Remove)
+    }
+
+    private void SourceAdded(TSrc[] added, int sourceIndex)
+    {
+        TDst[] visible = added.Select(Keep).Where(x => _filter(x)).ToArray();
+        if (_comparer != null)
         {
-            foreach (TSrc oldSrc in args.OldItems.OfType<TSrc>())
-            {
-                if (this._kept.TryGetValue(new SourceKey(oldSrc), out TDst dst) && this._filter(dst))
-                    this._filtered.Remove(dst);
-                this.Release(oldSrc);
-            }
+            foreach (TDst dst in visible)
+                _filtered.InsertSorted(dst, _comparer);
         }
-        else if (args.Action == NotifyCollectionChangedAction.Replace)
-        {
-            if (this._comparer != null)
-            {
-                for (int index = 0; index < args.NewItems.Count; ++index)
-                {
-                    TSrc oldSrc = (TSrc)args.OldItems[index];
-                    int oldIndex = -1;
-                    for (int j = 0; j < this._filtered.Count; ++j)
-                    {
-                        if ((object)this._filtered[j].Source == (object)oldSrc)
-                        {
-                            oldIndex = j;
-                            break;
-                        }
-                    }
-                    if (oldIndex >= 0)
-                        this._filtered.RemoveAt(oldIndex);
-                    this.Release(oldSrc);
-                    TDst newDst = this.Keep((TSrc)args.NewItems[index]);
-                    if (this._filter(newDst))
-                        this._filtered.InsertSorted(newDst, this._comparer);
-                }
-            }
-            else if (this.IsFiltered)
-                throw new NotSupportedException();
-            else
-                for (int index = 0; index < args.NewItems.Count; ++index)
-                {
-                    this._filtered[index + args.OldStartingIndex] = this.Keep((TSrc)args.NewItems[index]);
-                    this.Release((TSrc)args.OldItems[index]);
-                }
-        }
+        else if (IsFiltered || sourceIndex == _filtered.Count)
+            _filtered.AddRange(visible);
         else
         {
-            if (args.Action != NotifyCollectionChangedAction.Reset)
-                return;
-            this._filtered.Clear();
-            this.ReleaseAllRemoved();
-            if (this._comparer != null)
-            {
-                IEnumerable<TDst> target = this._internal.Select<TSrc, TDst>(this.Keep).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).OrderBy<TDst, TDst>(x => x, this._comparer);
-                this._filtered.AddRange<TDst>(target);
-            }
-            else
-                this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this.Keep));
+            foreach (TDst dst in visible.Reverse())
+                _filtered.Insert(sourceIndex, dst);
         }
+    }
+
+    private void SourceRemoved(IEnumerable<TSrc> removed)
+    {
+        foreach (TSrc oldSrc in removed)
+        {
+            if (_kept.TryGetValue(new SourceKey(oldSrc), out TDst? dst) && _filter(dst))
+                _filtered.Remove(dst);
+            Release(oldSrc);
+        }
+    }
+
+    private void SourceReplaced(TSrc[] oldItems, TSrc[] newItems, int sourceIndex)
+    {
+        if (_comparer != null)
+        {
+            for (int index = 0; index < newItems.Length; ++index)
+            {
+                TSrc oldSrc = oldItems[index];
+                int oldIndex = -1;
+                for (int j = 0; j < _filtered.Count; ++j)
+                {
+                    if (IsSourceOf(_filtered[j], oldSrc))
+                    {
+                        oldIndex = j;
+                        break;
+                    }
+                }
+                if (oldIndex >= 0)
+                    _filtered.RemoveAt(oldIndex);
+                Release(oldSrc);
+                TDst newDst = Keep(newItems[index]);
+                if (_filter(newDst))
+                    _filtered.InsertSorted(newDst, _comparer);
+            }
+        }
+        else if (IsFiltered)
+            throw new NotSupportedException();
+        else
+        {
+            for (int index = 0; index < newItems.Length; ++index)
+            {
+                _filtered[index + sourceIndex] = Keep(newItems[index]);
+                Release(oldItems[index]);
+            }
+        }
+    }
+
+    private void SourceReset()
+    {
+        _filtered.Clear();
+        ReleaseAllRemoved();
+        _filtered.AddRange(_comparer != null ? VisibleSorted() : _internal.Select(Keep));
     }
 
     /// <summary>Copies the elements to an array, starting at the specified index.</summary>
@@ -441,7 +425,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Unsubscribes from source collection change notifications and drops the kept items.</summary>
     public void Dispose()
     {
-        ((INotifyCollectionChanged)this._internal).CollectionChanged -= new NotifyCollectionChangedEventHandler(this.OnSrcCollectionChangesOnCollectionChanged);
-        this._kept.Clear();
+        ((INotifyCollectionChanged)_internal).CollectionChanged -= OnSrcCollectionChangesOnCollectionChanged;
+        _kept.Clear();
     }
 }
