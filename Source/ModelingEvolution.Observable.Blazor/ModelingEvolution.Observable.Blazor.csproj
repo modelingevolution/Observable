@@ -26,7 +26,9 @@
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>
     </None>
-    <None Include="Scripts\virtualization.ts" />
+    <!-- The owner 2026-12-21 ("add ts"): Scripts/*.ts is the source; the TypeScript build step (tsconfig.json) writes wwwroot/*.js, which
+         ships as the package's static web asset. Needs node on the build machine (the GitHub runner has it). -->
+    <TypeScriptCompile Include="Scripts\**\*.ts" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,6 +37,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.*" />
+    <PackageReference Include="Microsoft.TypeScript.MSBuild" Version="6.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

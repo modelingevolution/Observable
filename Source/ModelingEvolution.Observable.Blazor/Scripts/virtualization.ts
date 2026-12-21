@@ -3,15 +3,25 @@
 // WE keep this copy in step with the framework (the tag above names the version it was copied from).
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
+//
+// CHANGED from the copy: a JS module of this library (built to wwwroot/virtualization.js, imported by VirtualizedListJsInterop), not the
+// framework's global; the dotNetHelper's observers are kept in a Map by the helper object (the framework reached into the helper's private
+// dispatcher); scrollToOffset is new: it scrolls the list's scroll container to an item's exact offset (the sum of the heights before it,
+// computed in .NET), so the item lands in view in one step. The spacers' intersection callbacks are as the framework's.
 
-import { DotNet } from '@microsoft/dotnet-js-interop';
+// The .NET helper object is opaque here: it has invokeMethodAsync and dispose.
+interface DotNetObject {
+  invokeMethodAsync(methodName: string, ...args: unknown[]): Promise<unknown>;
+  dispose(): void;
+}
 
-export const Virtualize = {
-  init,
-  dispose,
-};
+interface Observers {
+  intersectionObserver: IntersectionObserver;
+  mutationObserverBefore: MutationObserver;
+  mutationObserverAfter: MutationObserver;
+}
 
-const dispatcherObserversByDotNetIdPropname = Symbol();
+const observersByHelper = new Map<DotNetObject, Observers>();
 
 function findClosestScrollContainer(element: HTMLElement | null): HTMLElement | null {
   // If we recurse up as far as body or the document root, return null so that the
@@ -31,7 +41,7 @@ function findClosestScrollContainer(element: HTMLElement | null): HTMLElement | 
   return findClosestScrollContainer(element.parentElement);
 }
 
-function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spacerAfter: HTMLElement, rootMargin = 50): void {
+export function init(dotNetHelper: DotNetObject, spacerBefore: HTMLElement, spacerAfter: HTMLElement, rootMargin = 50): void {
   // If the component was disposed before the JS interop call completed, the element references may be null
   // or the elements may have been disconnected from the DOM. Return early to avoid errors.
   if (!spacerBefore || !spacerAfter || !spacerBefore.isConnected || !spacerAfter.isConnected) {
@@ -62,19 +72,14 @@ function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spac
   const mutationObserverBefore = createSpacerMutationObserver(spacerBefore);
   const mutationObserverAfter = createSpacerMutationObserver(spacerAfter);
 
-  const { observersByDotNetObjectId, id } = getObserversMapEntry(dotNetHelper);
-  observersByDotNetObjectId[id] = {
-    intersectionObserver,
-    mutationObserverBefore,
-    mutationObserverAfter,
-  };
+  observersByHelper.set(dotNetHelper, { intersectionObserver, mutationObserverBefore, mutationObserverAfter });
 
   function createSpacerMutationObserver(spacer: HTMLElement): MutationObserver {
     // Without the use of thresholds, IntersectionObserver only detects binary changes in visibility,
     // so if a spacer gets resized but remains visible, no additional callbacks will occur. By unobserving
     // and reobserving spacers when they get resized, the intersection callback will re-run if they remain visible.
     const observerOptions = { attributes: true };
-    const mutationObserver = new MutationObserver((mutations: MutationRecord[], observer: MutationObserver): void => {
+    const mutationObserver = new MutationObserver((_mutations: MutationRecord[], observer: MutationObserver): void => {
       // Check if the spacer is still in the DOM
       if (!spacer.isConnected) {
         return;
@@ -96,9 +101,10 @@ function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spac
   }
 
   function intersectionCallback(entries: IntersectionObserverEntry[]): void {
-    entries.forEach((entry): void => {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
       if (!entry.isIntersecting) {
-        return;
+        continue;
       }
 
       // Check if the spacers are still in the DOM. They may have been removed if the component was disposed.
@@ -106,11 +112,7 @@ function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spac
         return;
       }
 
-      // To compute the ItemSize, work out the separation between the two spacers. We can't just measure an individual element
-      // because each conceptual item could be made from multiple elements. Using getBoundingClientRect allows for the size to be
-      // a fractional value. It's important not to add or subtract any such fractional values (e.g., to subtract the 'top' of
-      // one item from the 'bottom' of another to get the distance between them) because floating point errors would cause
-      // scrolling glitches.
+      // The separation between the spacers is passed as the framework passes it; our list does not use it (it knows every item's height).
       rangeBetweenSpacers.setStartAfter(spacerBefore);
       rangeBetweenSpacers.setEndBefore(spacerAfter);
       const spacerSeparation = rangeBetweenSpacers.getBoundingClientRect().height;
@@ -124,7 +126,7 @@ function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spac
         // it's meaningless to talk about any overlap into it.
         dotNetHelper.invokeMethodAsync('OnSpacerAfterVisible', entry.boundingClientRect.bottom - entry.intersectionRect.bottom, spacerSeparation, containerSize);
       }
-    });
+    }
   }
 
   function isValidTableElement(element: HTMLElement | null): boolean {
@@ -137,27 +139,46 @@ function init(dotNetHelper: DotNet.DotNetObject, spacerBefore: HTMLElement, spac
   }
 }
 
-function getObserversMapEntry(dotNetHelper: DotNet.DotNetObject): { observersByDotNetObjectId: {[id: number]: any }, id: number } {
-  const dotNetHelperDispatcher = dotNetHelper['_callDispatcher'];
-  const dotNetHelperId = dotNetHelper['_id'];
-  dotNetHelperDispatcher[dispatcherObserversByDotNetIdPropname] ??= { };
+// NEW: scroll the list's scroll container so the item at `offset` px from the list's top (its height `height`) is in view. The list's top is the
+// before-spacer's top (the spacer is the list's first element). 'nearest': an item fully in view does not move; one above or below is brought
+// just inside the nearest edge. 'center': the item is centred. At once (no smooth scroll), so the next spacer callback sees the final position.
+export function scrollToOffset(spacerBefore: HTMLElement, offset: number, height: number, align: string): void {
+  if (!spacerBefore || !spacerBefore.isConnected) {
+    return;
+  }
 
-  return {
-    observersByDotNetObjectId: dotNetHelperDispatcher[dispatcherObserversByDotNetIdPropname],
-    id: dotNetHelperId,
-  };
+  const container = findClosestScrollContainer(spacerBefore);
+  const scroller = container ?? (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+  const viewTop = container ? container.getBoundingClientRect().top : 0;
+  const view = container ? container.clientHeight : window.innerHeight;
+  const listTop = spacerBefore.getBoundingClientRect().top - viewTop + scroller.scrollTop;
+  const top = listTop + offset;
+  const bottom = top + height;
+  const at = scroller.scrollTop;
+
+  let target: number;
+  if (align === 'center') {
+    target = top - (view - height) / 2;
+  } else if (top < at) {
+    target = top;
+  } else if (bottom > at + view) {
+    target = bottom - view;
+  } else {
+    return;
+  }
+
+  scroller.scrollTop = Math.max(0, target);
 }
 
-function dispose(dotNetHelper: DotNet.DotNetObject): void {
-  const { observersByDotNetObjectId, id } = getObserversMapEntry(dotNetHelper);
-  const observers = observersByDotNetObjectId[id];
+export function dispose(dotNetHelper: DotNetObject): void {
+  const observers = observersByHelper.get(dotNetHelper);
 
   if (observers) {
     observers.intersectionObserver.disconnect();
     observers.mutationObserverBefore.disconnect();
     observers.mutationObserverAfter.disconnect();
 
-    delete observersByDotNetObjectId[id];
+    observersByHelper.delete(dotNetHelper);
   }
 
   // Always dispose the dotNetHelper to release the DotNetObjectReference,

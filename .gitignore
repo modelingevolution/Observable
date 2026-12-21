@@ -343,3 +343,6 @@ healthchecksdb
 /Data2
 /Working
 /Backup
+
+# Built from Source/ModelingEvolution.Observable.Blazor/Scripts/*.ts by the TypeScript build step
+Source/ModelingEvolution.Observable.Blazor/wwwroot/*.js

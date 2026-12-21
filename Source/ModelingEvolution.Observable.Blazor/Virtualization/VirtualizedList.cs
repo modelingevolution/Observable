@@ -3,22 +3,30 @@
 // WE keep this copy in step with the framework (the tag above names the version it was copied from).
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
+//
+// CHANGED from the copy (the owner, 2026-12-21: "exactly this is the reason we wanted to have our own virtualization"):
+//  - every item KNOWS its height (IVirtualItem.Height); the measured average item size, the ItemSize parameter, the placeholders and the
+//    async ItemsProvider are gone: the list takes the IReadOnlyList it is given;
+//  - the spacers are EXACT: a running sum of the heights, computed again after ANY change (an add, a delete, a group folding: the owner) and on
+//    every parameter set, never held as a snapshot of the items; the window for a scroll position is a binary search on that sum;
+//  - ScrollToIndexAsync: the item's exact offset; the window is set around it here, rendered, and only then the script scrolls;
+//  - every walk over the items is an index for, never foreach, never LINQ (the owner); a read that a writer on another thread made stale
+//    (the index past the end) STOPS QUIETLY: the writer's change brings the next render (the owner 2026-12-19: "eventual consistency ...
+//    the rendering thread is DIFFERENT than the thread that modifies the collection"): no lock, no copy, no counter, no retry.
 
-using System.Diagnostics;
 using System.Globalization;
-using System.Linq;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.JSInterop;
-
-using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Web.Virtualization;
 
 namespace ModelingEvolution.Observable.Blazor.Virtualization;
 
 /// <summary>
-/// Provides functionality for rendering a virtualized list of items.
+/// A virtualized list of items that know their own height (<see cref="IVirtualItem"/>): it draws only the window around the viewport and lays out
+/// the items it does not draw by the exact sum of their heights, so the scroll range is exact and <see cref="ScrollToIndexAsync"/> lands exactly.
+/// Used by <see cref="ObservableForEach{TItem}"/> in <see cref="ObservableForEachMode.Virtualized"/>.
 /// </summary>
-/// <typeparam name="TItem">The <c>context</c> type for the items being rendered.</typeparam>
+/// <typeparam name="TItem">The item type; an item that is not an <see cref="IVirtualItem"/> counts 0 px.</typeparam>
 public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCallbacks, IAsyncDisposable
 {
     private VirtualizedListJsInterop? _jsInterop;
@@ -27,183 +35,82 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
 
     private ElementReference _spacerAfter;
 
-    private int _itemsBefore;
+    // The window: items [_first, _last).
+    private int _first;
 
-    private int _visibleItemCapacity;
+    private int _last;
 
-    // If the client reports a viewport so large that it could show more than MaxItemCount items,
-    // we keep track of the "unused" capacity, which is the amount of blank space we want to leave
-    // at the bottom of the viewport (as a number of items). If we didn't leave this blank space,
-    // then the bottom spacer would always stay visible and the client would request more items in an
-    // infinite (but asynchronous) loop, as it would believe there are more items to render and
-    // enough space to render them into.
-    private int _unusedItemCapacity;
+    // _prefix[i] = the sum of the heights of items 0 .. i-1; _prefix[_count] = the whole list's height.
+    private double[] _prefix = [0d];
 
-    private int _itemCount;
+    private int _count;
 
-    private int _loadedItemsStartIndex;
+    // The viewport height the script last reported; 0 until it has.
+    private float _containerSize;
 
-    private int _lastRenderedItemCount;
-
-    private int _lastRenderedPlaceholderCount;
-
-    private float _itemSize;
-
-    private IEnumerable<TItem>? _loadedItems;
-
-    private CancellationTokenSource? _refreshCts;
-
-    private Exception? _refreshException;
-
-    private ItemsProviderDelegate<TItem> _itemsProvider = default!;
-
-    private RenderFragment<TItem>? _itemTemplate;
-
-    private RenderFragment<PlaceholderContext>? _placeholder;
-
-    private RenderFragment? _emptyContent;
-
-    private bool _loading;
+    private TaskCompletionSource? _rendered;
 
     [Inject]
     private IJSRuntime JSRuntime { get; set; } = default!;
 
-    /// <summary>
-    /// Gets or sets the item template for the list.
-    /// </summary>
+    /// <summary>Gets or sets the item template.</summary>
     [Parameter]
     public RenderFragment<TItem>? ChildContent { get; set; }
 
-    /// <summary>
-    /// Gets or sets the item template for the list.
-    /// </summary>
-    [Parameter]
-    public RenderFragment<TItem>? ItemContent { get; set; }
+    /// <summary>Gets or sets the items. Another thread may change it while a render reads it (eventual consistency).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<TItem> Items { get; set; } = default!;
 
-    /// <summary>
-    /// Gets or sets the template for items that have not yet been loaded in memory.
-    /// </summary>
-    [Parameter]
-    public RenderFragment<PlaceholderContext>? Placeholder { get; set; }
-
-    /// <summary>
-    /// Gets or sets the content to show when <see cref="Items"/> is empty
-    /// or when the <see cref="ItemsProviderResult&lt;TItem&gt;.TotalItemCount"/> is zero.
-    /// </summary>
-    [Parameter]
-    public RenderFragment? EmptyContent { get; set; }
-
-    /// <summary>
-    /// Gets the size of each item in pixels. Defaults to 50px.
-    /// </summary>
-    [Parameter]
-    public float ItemSize { get; set; } = 50f;
-
-    /// <summary>
-    /// Gets or sets the function providing items to the list.
-    /// </summary>
-    [Parameter]
-    public ItemsProviderDelegate<TItem>? ItemsProvider { get; set; }
-
-    /// <summary>
-    /// Gets or sets the fixed item source.
-    /// </summary>
-    [Parameter]
-    public ICollection<TItem>? Items { get; set; }
-
-    /// <summary>
-    /// Gets or sets a value that determines how many additional items will be rendered
-    /// before and after the visible region. This help to reduce the frequency of rendering
-    /// during scrolling. However, higher values mean that more elements will be present
-    /// in the page.
-    /// </summary>
+    /// <summary>Gets or sets how many items are drawn above and below the viewport.</summary>
     [Parameter]
     public int OverscanCount { get; set; } = 3;
 
-    /// <summary>
-    /// Gets or sets the tag name of the HTML element that will be used as the virtualization spacer.
-    /// One such element will be rendered before the visible items, and one more after them, using
-    /// an explicit "height" style to control the scroll range.
-    ///
-    /// The default value is "div". If you are placing the <see cref="VirtualizedList{TItem}"/> instance inside
-    /// an element that requires a specific child tag name, consider setting that here. For example when
-    /// rendering inside a "tbody", consider setting <see cref="SpacerElement"/> to the value "tr".
-    /// </summary>
+    /// <summary>Gets or sets the tag name of the two spacer elements.</summary>
     [Parameter]
     public string SpacerElement { get; set; } = "div";
 
-    /// <summary>
-    /// Gets or sets the maximum number of items that will be rendered, even if the client reports
-    /// that its viewport is large enough to show more. The default value is 100.
-    ///
-    /// This should only be used as a safeguard against excessive memory usage or large data loads.
-    /// Do not set this to a smaller number than you expect to fit on a realistic-sized window, because
-    /// that will leave a blank gap below and the user may not be able to see the rest of the content.
-    /// </summary>
+    /// <summary>Gets or sets the maximum number of items drawn (beside the overscan), whatever height the viewport reports.</summary>
     [Parameter]
     public int MaxItemCount { get; set; } = 100;
 
     /// <summary>
-    /// Instructs the component to re-request data from its <see cref="ItemsProvider"/>.
-    /// This is useful if external data may have changed. There is no need to call this
-    /// when using <see cref="Items"/>.
+    /// The items changed (an add, a delete, a group folding): computes the heights' running sum again and draws the window again. Called on the
+    /// renderer's dispatcher.
     /// </summary>
-    /// <returns>A <see cref="Task"/> representing the completion of the operation.</returns>
-    public async Task RefreshDataAsync()
+    public void Refresh()
     {
-        // We don't auto-render after this operation because in the typical use case, the
-        // host component calls this from one of its lifecycle methods, and will naturally
-        // re-render afterwards anyway. It's not desirable to re-render twice.
-        await RefreshDataCoreAsync(renderOnSuccess: false);
+        ComputeSums();
+        KeepWindowInRange();
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// Brings the item at <paramref name="index"/> into the page and into view: the window is set around it and drawn, then the script scrolls
+    /// the list's scroll container to the item's exact offset (the sum of the heights before it). When the returned task completes, the item is
+    /// in the page and in view. An index outside the list does nothing.
+    /// </summary>
+    public async Task ScrollToIndexAsync(int index, ScrollAlign align = ScrollAlign.Nearest)
+    {
+        ComputeSums();
+        if (index < 0 || index >= _count) return;
+        var offset = _prefix[index];
+        var height = _prefix[index + 1] - offset;
+        var viewport = _containerSize > 0 ? _containerSize : (float)(height * MaxItemCount);
+        SetWindow(offset + height / 2 - viewport / 2, viewport);
+        _rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        StateHasChanged();
+        await _rendered.Task;
+        if (_jsInterop is not null)
+            await _jsInterop.ScrollToOffsetAsync(_spacerBefore, offset, height, align);
     }
 
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
-        if (ItemSize <= 0)
-        {
-            throw new InvalidOperationException(
-                $"{GetType()} requires a positive value for parameter '{nameof(ItemSize)}'.");
-        }
-
-        if (_itemSize <= 0)
-        {
-            _itemSize = ItemSize;
-        }
-
-        if (ItemsProvider != null)
-        {
-            if (Items != null)
-            {
-                throw new InvalidOperationException(
-                    $"{GetType()} can only accept one item source from its parameters. " +
-                    $"Do not supply both '{nameof(Items)}' and '{nameof(ItemsProvider)}'.");
-            }
-
-            _itemsProvider = ItemsProvider;
-        }
-        else if (Items != null)
-        {
-            _itemsProvider = DefaultItemsProvider;
-
-            // When we have a fixed set of in-memory data, it doesn't cost anything to
-            // re-query it on each cycle, so do that. This means the developer can add/remove
-            // items in the collection and see the UI update without having to call RefreshDataAsync.
-            var refreshTask = RefreshDataCoreAsync(renderOnSuccess: false);
-
-            // We know it's synchronous and has its own error handling
-            Debug.Assert(refreshTask.IsCompletedSuccessfully);
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                $"{GetType()} requires either the '{nameof(Items)}' or '{nameof(ItemsProvider)}' parameters to be specified " +
-                $"and non-null.");
-        }
-
-        _itemTemplate = ItemContent ?? ChildContent;
-        _placeholder = Placeholder ?? DefaultPlaceholder;
-        _emptyContent = EmptyContent;
+        ComputeSums();
+        if (_containerSize <= 0 && _last == 0)
+            _last = Math.Min(_count, MaxItemCount + 2 * OverscanCount);
+        KeepWindowInRange();
     }
 
     /// <inheritdoc />
@@ -214,270 +121,141 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
             _jsInterop = new VirtualizedListJsInterop(this, JSRuntime);
             await _jsInterop.InitializeAsync(_spacerBefore, _spacerAfter);
         }
+
+        if (_rendered is { } rendered)
+        {
+            _rendered = null;
+            rendered.TrySetResult();
+        }
     }
 
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        if (_refreshException != null)
-        {
-            var oldRefreshException = _refreshException;
-            _refreshException = null;
-
-            throw oldRefreshException;
-        }
+        var prefix = _prefix;
+        var count = Math.Min(_count, prefix.Length - 1);
+        var first = Math.Min(_first, count);
+        var last = Math.Min(_last, count);
 
         builder.OpenElement(0, SpacerElement);
-        builder.AddAttribute(1, "style", GetSpacerStyle(_itemsBefore));
+        builder.AddAttribute(1, "style", SpacerStyle(prefix[first]));
         builder.AddAttribute(2, "aria-hidden", "true");
         builder.AddElementReferenceCapture(3, elementReference => _spacerBefore = elementReference);
         builder.CloseElement();
 
-        var lastItemIndex = Math.Min(_itemsBefore + _visibleItemCapacity, _itemCount);
-        var renderIndex = _itemsBefore;
-        var placeholdersBeforeCount = Math.Min(_loadedItemsStartIndex, lastItemIndex);
-
-        builder.OpenRegion(3);
-
-        // Render placeholders before the loaded items.
-        for (; renderIndex < placeholdersBeforeCount; renderIndex++)
+        builder.OpenRegion(4);
+        if (ChildContent is { } template)
         {
-            // This is a rare case where it's valid for the sequence number to be programmatically incremented.
-            // This is only true because we know for certain that no other content will be alongside it.
-            builder.AddContent(renderIndex, _placeholder, new PlaceholderContext(renderIndex, _itemSize));
-        }
-
-        builder.CloseRegion();
-
-        _lastRenderedItemCount = 0;
-
-        if (_loadedItems != null && !_loading && _itemCount == 0 && _emptyContent != null)
-        {
-            builder.AddContent(4, _emptyContent);
-        }
-        else if (_loadedItems != null && _itemTemplate != null)
-        {
-            var itemsToShow = _loadedItems
-                .Skip(_itemsBefore - _loadedItemsStartIndex)
-                .Take(lastItemIndex - _loadedItemsStartIndex);
-
-            builder.OpenRegion(5);
-
-            // Render the loaded items.
-            foreach (var item in itemsToShow)
+            var items = Items;
+            for (var i = first; i < last; i++)
             {
-                _itemTemplate(item)(builder);
-                _lastRenderedItemCount++;
+                TItem item;
+                try
+                {
+                    item = items[i];
+                }
+                // A writer on another thread shrank the list under this render: stop quietly; its change brings the next render.
+                catch (ArgumentOutOfRangeException) { break; }
+                catch (IndexOutOfRangeException) { break; }
+                template(item)(builder);
             }
-
-            renderIndex += _lastRenderedItemCount;
-
-            builder.CloseRegion();
         }
-
-        _lastRenderedPlaceholderCount = Math.Max(0, lastItemIndex - _itemsBefore - _lastRenderedItemCount);
-
-        builder.OpenRegion(6);
-
-        // Render the placeholders after the loaded items.
-        for (; renderIndex < lastItemIndex; renderIndex++)
-        {
-            builder.AddContent(renderIndex, _placeholder, new PlaceholderContext(renderIndex, _itemSize));
-        }
-
         builder.CloseRegion();
 
-        var itemsAfter = Math.Max(0, _itemCount - _visibleItemCapacity - _itemsBefore);
-
-        builder.OpenElement(7, SpacerElement);
-        builder.AddAttribute(8, "aria-hidden", "true");
-        builder.AddAttribute(9, "style", GetSpacerStyle(itemsAfter, _unusedItemCapacity));
-        builder.AddElementReferenceCapture(10, elementReference => _spacerAfter = elementReference);
-
+        builder.OpenElement(5, SpacerElement);
+        builder.AddAttribute(6, "aria-hidden", "true");
+        builder.AddAttribute(7, "style", SpacerStyle(prefix[count] - prefix[last]));
+        builder.AddElementReferenceCapture(8, elementReference => _spacerAfter = elementReference);
         builder.CloseElement();
     }
 
-    private string GetSpacerStyle(int itemsInSpacer, int numItemsGapAbove)
-        => numItemsGapAbove == 0
-        ? GetSpacerStyle(itemsInSpacer)
-        : $"height: {(itemsInSpacer * _itemSize).ToString(CultureInfo.InvariantCulture)}px; flex-shrink: 0; transform: translateY({(numItemsGapAbove * _itemSize).ToString(CultureInfo.InvariantCulture)}px);";
-
-    private string GetSpacerStyle(int itemsInSpacer)
-        => $"height: {(itemsInSpacer * _itemSize).ToString(CultureInfo.InvariantCulture)}px; flex-shrink: 0;";
+    private static string SpacerStyle(double height)
+        => $"height: {height.ToString(CultureInfo.InvariantCulture)}px; flex-shrink: 0;";
 
     void IVirtualizedListJsCallbacks.OnBeforeSpacerVisible(float spacerSize, float spacerSeparation, float containerSize)
     {
-        CalcualteItemDistribution(spacerSize, spacerSeparation, containerSize, out var itemsBefore, out var visibleItemCapacity, out var unusedItemCapacity);
-
-        // Since we know the before spacer is now visible, we absolutely have to slide the window up
-        // by at least one element. If we're not doing that, the previous item size info we had must
-        // have been wrong, so just move along by one in that case to trigger an update and apply the
-        // new size info.
-        if (itemsBefore == _itemsBefore && itemsBefore > 0)
-        {
-            itemsBefore--;
-        }
-
-        UpdateItemDistribution(itemsBefore, visibleItemCapacity, unusedItemCapacity);
+        // The viewport's top is spacerSize px into the before-spacer, which starts at the list's top.
+        _containerSize = containerSize;
+        if (SetWindow(spacerSize, containerSize)) StateHasChanged();
     }
 
     void IVirtualizedListJsCallbacks.OnAfterSpacerVisible(float spacerSize, float spacerSeparation, float containerSize)
     {
-        CalcualteItemDistribution(spacerSize, spacerSeparation, containerSize, out var itemsAfter, out var visibleItemCapacity, out var unusedItemCapacity);
-
-        var itemsBefore = Math.Max(0, _itemCount - itemsAfter - visibleItemCapacity);
-
-        // Since we know the after spacer is now visible, we absolutely have to slide the window down
-        // by at least one element. If we're not doing that, the previous item size info we had must
-        // have been wrong, so just move along by one in that case to trigger an update and apply the
-        // new size info.
-        if (itemsBefore == _itemsBefore && itemsBefore < _itemCount - visibleItemCapacity)
-        {
-            itemsBefore++;
-        }
-
-        UpdateItemDistribution(itemsBefore, visibleItemCapacity, unusedItemCapacity);
+        // The viewport's bottom is spacerSize px above the after-spacer's bottom, which is the list's bottom.
+        _containerSize = containerSize;
+        var bottom = _prefix[Math.Min(_count, _prefix.Length - 1)] - spacerSize;
+        if (SetWindow(bottom - containerSize, containerSize)) StateHasChanged();
     }
 
-    private void CalcualteItemDistribution(
-        float spacerSize,
-        float spacerSeparation,
-        float containerSize,
-        out int itemsInSpacer,
-        out int visibleItemCapacity,
-        out int unusedItemCapacity)
+    // The running sum of the heights, by index (the owner: a for, never foreach, never Sum); a stale index ends the walk quietly.
+    private void ComputeSums()
     {
-        if (_lastRenderedItemCount > 0)
+        var items = Items;
+        var n = items?.Count ?? 0;
+        var prefix = new double[n + 1];
+        var count = 0;
+        for (var i = 0; i < n; i++)
         {
-            _itemSize = (spacerSeparation - (_lastRenderedPlaceholderCount * _itemSize)) / _lastRenderedItemCount;
-        }
-
-        if (_itemSize <= 0)
-        {
-            // At this point, something unusual has occurred, likely due to misuse of this component.
-            // Reset the calculated item size to the user-provided item size.
-            _itemSize = ItemSize;
-        }
-
-        // This AppContext data was added as a stopgap for .NET 8 and earlier, since it was added in a patch
-        // where we couldn't add new public API. For backcompat we still support the AppContext setting, but
-        // new applications should use the much more convenient MaxItemCount parameter.
-        var maxItemCount = AppContext.GetData("Microsoft.AspNetCore.Components.Web.Virtualization.Virtualize.MaxItemCount") switch
-        {
-            int val => Math.Min(val, MaxItemCount),
-            _ => MaxItemCount
-        };
-
-        // Count the OverscanCount as used capacity, so we don't end up in a situation where
-        // the user has set a very low MaxItemCount and we end up in an infinite loading loop.
-        maxItemCount += OverscanCount * 2;
-
-        itemsInSpacer = Math.Max(0, (int)Math.Floor(spacerSize / _itemSize) - OverscanCount);
-        visibleItemCapacity = (int)Math.Ceiling(containerSize / _itemSize) + 2 * OverscanCount;
-        unusedItemCapacity = Math.Max(0, visibleItemCapacity - maxItemCount);
-        visibleItemCapacity -= unusedItemCapacity;
-    }
-
-    private void UpdateItemDistribution(int itemsBefore, int visibleItemCapacity, int unusedItemCapacity)
-    {
-        // If the itemcount just changed to a lower number, and we're already scrolled past the end of the new
-        // reduced set of items, clamp the scroll position to the new maximum
-        if (itemsBefore + visibleItemCapacity > _itemCount)
-        {
-            itemsBefore = Math.Max(0, _itemCount - visibleItemCapacity);
-        }
-
-        // If anything about the offset changed, re-render
-        if (itemsBefore != _itemsBefore || visibleItemCapacity != _visibleItemCapacity || unusedItemCapacity != _unusedItemCapacity)
-        {
-            _itemsBefore = itemsBefore;
-            _visibleItemCapacity = visibleItemCapacity;
-            _unusedItemCapacity = unusedItemCapacity;
-            var refreshTask = RefreshDataCoreAsync(renderOnSuccess: true);
-
-            if (!refreshTask.IsCompleted)
+            TItem item;
+            try
             {
-                StateHasChanged();
+                item = items![i];
             }
+            catch (ArgumentOutOfRangeException) { break; }
+            catch (IndexOutOfRangeException) { break; }
+            prefix[i + 1] = prefix[i] + (item is IVirtualItem virtualItem ? virtualItem.Height : 0d);
+            count = i + 1;
         }
+        _prefix = prefix;
+        _count = count;
     }
 
-    private async ValueTask RefreshDataCoreAsync(bool renderOnSuccess)
+    // The window for a viewport from top to top + height (px from the list's top), with the overscan. True when it changed.
+    private bool SetWindow(double top, double height)
     {
-        _refreshCts?.Cancel();
-        CancellationToken cancellationToken;
-
-        if (_itemsProvider == DefaultItemsProvider)
+        if (_count == 0)
         {
-            // If we're using the DefaultItemsProvider (because the developer supplied a fixed
-            // Items collection) we know it will complete synchronously, and there's no point
-            // instantiating a new CancellationTokenSource
-            _refreshCts = null;
-            cancellationToken = CancellationToken.None;
+            var changed = _first != 0 || _last != 0;
+            _first = _last = 0;
+            return changed;
         }
-        else
-        {
-            _refreshCts = new CancellationTokenSource();
-            cancellationToken = _refreshCts.Token;
-            _loading = true;
-        }
-
-        var request = new ItemsProviderRequest(_itemsBefore, _visibleItemCapacity, cancellationToken);
-
-        try
-        {
-            var result = await _itemsProvider(request);
-
-            // Only apply result if the task was not canceled.
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                _itemCount = result.TotalItemCount;
-                _loadedItems = result.Items;
-                _loadedItemsStartIndex = request.StartIndex;
-                _loading = false;
-
-                if (renderOnSuccess)
-                {
-                    StateHasChanged();
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            if (e is OperationCanceledException oce && oce.CancellationToken == cancellationToken)
-            {
-                // No-op; we canceled the operation, so it's fine to suppress this exception.
-            }
-            else
-            {
-                // Cache this exception so the renderer can throw it.
-                _refreshException = e;
-
-                // Re-render the component to throw the exception.
-                StateHasChanged();
-            }
-        }
+        var first = Math.Max(0, IndexAt(top) - OverscanCount);
+        var last = Math.Min(_count, IndexAt(top + height) + 1 + OverscanCount);
+        var cap = MaxItemCount + 2 * OverscanCount;
+        if (last - first > cap) last = first + cap;
+        if (first == _first && last == _last) return false;
+        _first = first;
+        _last = last;
+        return true;
     }
 
-    private ValueTask<ItemsProviderResult<TItem>> DefaultItemsProvider(ItemsProviderRequest request)
+    // The item that holds the offset: the largest i with _prefix[i] <= offset (binary search on the running sum), within the list.
+    private int IndexAt(double offset)
     {
-        return ValueTask.FromResult(new ItemsProviderResult<TItem>(
-            Items!.Skip(request.StartIndex).Take(request.Count),
-            Items!.Count));
+        int lo = 0, hi = _count - 1;
+        if (offset <= 0) return 0;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (_prefix[mid] <= offset) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
     }
 
-    private RenderFragment DefaultPlaceholder(PlaceholderContext context) => (builder) =>
+    // After a change the list may be shorter than the window: the window keeps its length and moves up inside the list.
+    private void KeepWindowInRange()
     {
-        builder.OpenElement(0, "div");
-        builder.AddAttribute(1, "style", $"height: {_itemSize.ToString(CultureInfo.InvariantCulture)}px; flex-shrink: 0;");
-        builder.CloseElement();
-    };
+        if (_last <= _count) return;
+        var length = _last - _first;
+        _last = _count;
+        _first = Math.Max(0, _count - length);
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        _refreshCts?.Cancel();
-
+        _rendered?.TrySetCanceled();
         if (_jsInterop != null)
         {
             await _jsInterop.DisposeAsync();
