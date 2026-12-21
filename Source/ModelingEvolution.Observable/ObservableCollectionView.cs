@@ -1,4 +1,5 @@
 ﻿using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -8,6 +9,9 @@ namespace ModelingEvolution.Observable;
 /// <summary>
 /// Observable collection view that transforms items from <typeparamref name="TSrc"/> to <typeparamref name="TDst"/> with optional filtering.
 /// Propagates collection change notifications from the source collection.
+/// The view keeps ONE converted item per source item for as long as that source item is in the source:
+/// filter changes, comparer changes and merges re-use it, so the converter runs once per source item added.
+/// A source item is identified by reference; a value-type source item by value equality.
 /// </summary>
 /// <typeparam name="TDst">The destination (view-model) item type, must implement <see cref="IViewFor{TSrc}"/> and <see cref="IEquatable{TDst}"/>.</typeparam>
 /// <typeparam name="TSrc">The source item type.</typeparam>
@@ -29,6 +33,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     private readonly Func<TSrc, TDst> _convertItem;
     private readonly IList<TSrc> _internal;
     private readonly ObservableCollection<TDst> _filtered;
+    private readonly ConcurrentDictionary<SourceKey, TDst> _kept = new();
     private Predicate<TDst> _filter;
     private IComparer<TDst> _comparer;
     private static readonly Predicate<TDst> _trueFilter = (Predicate<TDst>)(x => true);
@@ -86,6 +91,42 @@ public class ObservableCollectionView<TDst, TSrc> :
             });
     }
 
+    /// <summary>Identity of a source item: by reference for a reference type, by value for a value type.</summary>
+    private readonly struct SourceKey(TSrc item) : IEquatable<SourceKey>
+    {
+        private TSrc Item { get; } = item;
+
+        private static readonly IEqualityComparer<TSrc> Identity = typeof(TSrc).IsValueType
+            ? EqualityComparer<TSrc>.Default
+            : (IEqualityComparer<TSrc>)(object)ReferenceEqualityComparer.Instance;
+
+        public bool Equals(SourceKey other) => Identity.Equals(Item, other.Item);
+        public override bool Equals(object? obj) => obj is SourceKey other && Equals(other);
+        public override int GetHashCode() => Item is null ? 0 : Identity.GetHashCode(Item);
+    }
+
+    /// <summary>The item kept for <paramref name="src"/>; the converter runs only when none is kept yet.</summary>
+    private TDst Keep(TSrc src) => _kept.GetOrAdd(new SourceKey(src), _ => _convertItem(src));
+
+    /// <summary>Drops the item kept for <paramref name="src"/> unless the source still holds it (it may be there twice).</summary>
+    private void Release(TSrc src)
+    {
+        var key = new SourceKey(src);
+        foreach (TSrc item in _internal)
+            if (key.Equals(new SourceKey(item)))
+                return;
+        _kept.TryRemove(key, out _);
+    }
+
+    /// <summary>Drops every kept item whose source item is no longer in the source.</summary>
+    private void ReleaseAllRemoved()
+    {
+        var present = new HashSet<SourceKey>(_internal.Select(x => new SourceKey(x)));
+        foreach (SourceKey key in _kept.Keys)
+            if (!present.Contains(key))
+                _kept.TryRemove(key, out _);
+    }
+
     private void Resort()
     {
         if (this._comparer == null)
@@ -94,7 +135,7 @@ public class ObservableCollectionView<TDst, TSrc> :
             return;
         }
         List<TDst> target = this._internal
-            .Select<TSrc, TDst>(this._convertItem)
+            .Select<TSrc, TDst>(this.Keep)
             .Where<TDst>((Func<TDst, bool>)(x => this._filter(x)))
             .OrderBy<TDst, TDst>(x => x, this._comparer)
             .ToList<TDst>();
@@ -133,7 +174,7 @@ public class ObservableCollectionView<TDst, TSrc> :
             if (index < this._filtered.Count)
             {
                 TDst dst;
-                if (this._filter(dst = this._convertItem(src)))
+                if (this._filter(dst = this.Keep(src)))
                 {
                     if ((object)src != (object)this._filtered[index].Source)
                         this._filtered.Insert(index, dst);
@@ -145,7 +186,7 @@ public class ObservableCollectionView<TDst, TSrc> :
             else
             {
                 TDst dst;
-                if (this._filter(dst = this._convertItem(src)))
+                if (this._filter(dst = this.Keep(src)))
                 {
                     this._filtered.Add(dst);
                     ++index;
@@ -164,7 +205,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         this._convertItem = convertItem;
         this._internal = src;
         this._filtered = new ObservableCollection<TDst>();
-        this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this._convertItem));
+        this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this.Keep));
         if (!(src is INotifyCollectionChanged collectionChanged))
             throw new ArgumentException("src must implement INotifyCollectionChanged");
         collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.OnSrcCollectionChangesOnCollectionChanged);
@@ -203,7 +244,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     {
         if (args.Action == NotifyCollectionChangedAction.Add)
         {
-            TDst[] array = args.NewItems.OfType<TSrc>().Select<TSrc, TDst>(this._convertItem).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).ToArray<TDst>();
+            TDst[] array = args.NewItems.OfType<TSrc>().Select<TSrc, TDst>(this.Keep).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).ToArray<TDst>();
             if (this._comparer != null)
             {
                 foreach (TDst dst in array)
@@ -226,8 +267,12 @@ public class ObservableCollectionView<TDst, TSrc> :
         }
         else if (args.Action == NotifyCollectionChangedAction.Remove)
         {
-            foreach (TDst dst in args.OldItems.OfType<TSrc>().Select<TSrc, TDst>(this._convertItem).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))))
-                this._filtered.Remove(dst);
+            foreach (TSrc oldSrc in args.OldItems.OfType<TSrc>())
+            {
+                if (this._kept.TryGetValue(new SourceKey(oldSrc), out TDst dst) && this._filter(dst))
+                    this._filtered.Remove(dst);
+                this.Release(oldSrc);
+            }
         }
         else if (args.Action == NotifyCollectionChangedAction.Replace)
         {
@@ -247,7 +292,8 @@ public class ObservableCollectionView<TDst, TSrc> :
                     }
                     if (oldIndex >= 0)
                         this._filtered.RemoveAt(oldIndex);
-                    TDst newDst = this._convertItem((TSrc)args.NewItems[index]);
+                    this.Release(oldSrc);
+                    TDst newDst = this.Keep((TSrc)args.NewItems[index]);
                     if (this._filter(newDst))
                         this._filtered.InsertSorted(newDst, this._comparer);
                 }
@@ -256,20 +302,24 @@ public class ObservableCollectionView<TDst, TSrc> :
                 throw new NotSupportedException();
             else
                 for (int index = 0; index < args.NewItems.Count; ++index)
-                    this._filtered[index + args.OldStartingIndex] = this._convertItem((TSrc)args.NewItems[index]);
+                {
+                    this._filtered[index + args.OldStartingIndex] = this.Keep((TSrc)args.NewItems[index]);
+                    this.Release((TSrc)args.OldItems[index]);
+                }
         }
         else
         {
             if (args.Action != NotifyCollectionChangedAction.Reset)
                 return;
             this._filtered.Clear();
+            this.ReleaseAllRemoved();
             if (this._comparer != null)
             {
-                IEnumerable<TDst> target = this._internal.Select<TSrc, TDst>(this._convertItem).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).OrderBy<TDst, TDst>(x => x, this._comparer);
+                IEnumerable<TDst> target = this._internal.Select<TSrc, TDst>(this.Keep).Where<TDst>((Func<TDst, bool>)(x => this._filter(x))).OrderBy<TDst, TDst>(x => x, this._comparer);
                 this._filtered.AddRange<TDst>(target);
             }
             else
-                this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this._convertItem));
+                this._filtered.AddRange<TDst>(this._internal.Select<TSrc, TDst>(this.Keep));
         }
     }
 
@@ -388,6 +438,10 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     IEnumerator IEnumerable.GetEnumerator() => (IEnumerator)this.GetEnumerator();
 
-    /// <summary>Unsubscribes from source collection change notifications.</summary>
-    public void Dispose() => ((INotifyCollectionChanged)this._internal).CollectionChanged -= new NotifyCollectionChangedEventHandler(this.OnSrcCollectionChangesOnCollectionChanged);
+    /// <summary>Unsubscribes from source collection change notifications and drops the kept items.</summary>
+    public void Dispose()
+    {
+        ((INotifyCollectionChanged)this._internal).CollectionChanged -= new NotifyCollectionChangedEventHandler(this.OnSrcCollectionChangesOnCollectionChanged);
+        this._kept.Clear();
+    }
 }
