@@ -97,9 +97,11 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         var height = _prefix[index + 1] - offset;
         var viewport = _containerSize > 0 ? _containerSize : (float)(height * MaxItemCount);
         SetWindow(offset + height / 2 - viewport / 2, viewport);
-        _rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The render may run inside StateHasChanged (and its after-render complete this source) before the await: hold it in a local.
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _rendered = rendered;
         StateHasChanged();
-        await _rendered.Task;
+        await rendered.Task;
         if (_jsInterop is not null)
             await _jsInterop.ScrollToOffsetAsync(_spacerBefore, offset, height, align);
     }
