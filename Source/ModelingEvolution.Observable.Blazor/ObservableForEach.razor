@@ -227,6 +227,13 @@ else
         return ValueTask.FromResult(new ItemsProviderResult<TItem>(window, total));
     }
 
+    /// <summary>
+    /// Virtualized mode over items that know their height (<see cref="IVirtualItem"/>): brings the item at <paramref name="index"/> into the
+    /// page and into view. NOT BUILT YET (the red of our own virtualized list).
+    /// </summary>
+    public Task ScrollToIndexAsync(int index, ScrollAlign align = ScrollAlign.Nearest)
+        => throw new NotSupportedException("ScrollToIndexAsync: our own virtualized list is not built yet.");
+
     // The component subscribes to the source's CollectionChanged in the ItemSource setter. Without this Dispose,
     // binding a PROCESS-LIFETIME source (a singleton read model's collection) permanently roots the component's
     // whole render tree: every visit to the page adds one more dead handler, and every fold invokes them all.
