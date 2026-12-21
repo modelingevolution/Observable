@@ -1,18 +1,18 @@
 // Copied from https://github.com/dotnet/aspnetcore, tag v10.0.16, src/Components/Web/src/Virtualization/Virtualize.cs
-// (our own virtualized list, the owner 2026-12-21). The framework's copyright and MIT permission notice: THIRD-PARTY-NOTICES.txt.
+// (our own virtualized list). The framework's copyright and MIT permission notice: THIRD-PARTY-NOTICES.txt.
 // WE keep this copy in step with the framework (the tag above names the version it was copied from).
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 //
-// CHANGED from the copy (the owner, 2026-12-21: "exactly this is the reason we wanted to have our own virtualization"):
+// CHANGED from the copy, so that a list of items of different heights scrolls exactly:
 //  - every item KNOWS its height (IVirtualItem.Height); the measured average item size, the ItemSize parameter, the placeholders and the
 //    async ItemsProvider are gone: the list takes the IReadOnlyList it is given;
-//  - the spacers are EXACT: a running sum of the heights, computed again after ANY change (an add, a delete, a group folding: the owner) and on
+//  - the spacers are EXACT: a running sum of the heights, computed again after ANY change (an add, a delete, a group folding) and on
 //    every parameter set, never held as a snapshot of the items; the window for a scroll position is a binary search on that sum;
 //  - ScrollToIndexAsync: the item's exact offset; the window is set around it here, rendered, and only then the script scrolls;
-//  - every walk over the items is an index for, never foreach, never LINQ (the owner); a read that a writer on another thread made stale
-//    (the index past the end) STOPS QUIETLY: the writer's change brings the next render (the owner 2026-12-19: "eventual consistency ...
-//    the rendering thread is DIFFERENT than the thread that modifies the collection"): no lock, no copy, no counter, no retry.
+//  - every walk over the items is an index for (no enumerator that a writer on another thread could invalidate); a read that such a writer
+//    made stale (the index past the end) STOPS QUIETLY: the writer's change brings the next render, which reads the list as it is then;
+//    no lock, no copy, no counter, no retry.
 
 using System.Globalization;
 using Microsoft.AspNetCore.Components;
@@ -72,7 +72,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     [Parameter, EditorRequired]
     public IReadOnlyList<TItem> Items { get; set; } = default!;
 
-    // The copy's parameters as constants (no caller sets them; the reviewer 2026-12-21): the items drawn above and below the viewport, the
+    // The copy's parameters as constants (no caller sets them): the items drawn above and below the viewport, the
     // spacers' tag, the most items drawn (beside the overscan) whatever height the viewport reports.
     private const int OverscanCount = 3;
 
@@ -87,6 +87,8 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     /// </summary>
     public async Task ScrollToIndexAsync(int index, ScrollAlign align = ScrollAlign.Nearest)
     {
+        // A disposed list renders no more: a call that waited for its render would never return.
+        if (_disposed) return;
         ComputeSums();
         if (index < 0 || index >= _count) return;
         var offset = _prefix[index];
@@ -96,7 +98,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         _viewportTop = offset + height / 2 - viewport / 2;
         if (_containerSize <= 0) _containerSize = viewport;
         SetWindow(_viewportTop, viewport);
-        // THE LAST ASKED WINS (the lead of leads 2026-12-21): a call still waiting for its render is completed now, and it will not scroll.
+        // The last asked wins: a call still waiting for its render is completed now (its caller must not wait forever), and it will not scroll.
         _rendered?.TrySetResult();
         // The render may run inside StateHasChanged (and its after-render complete this source) before the await: hold it in a local.
         var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -171,7 +173,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
                     catch (ArgumentOutOfRangeException) { break; }
                     catch (IndexOutOfRangeException) { break; }
                     // The same item read twice in one render (a writer inserted or removed ahead of the walk) is drawn once: a keyed
-                    // repeat would be a duplicate key (the owner 2026-12-19, "1. Skip"). Value-type items have no identity to compare.
+                    // repeat would be a duplicate key, which Blazor throws on. Value-type items have no identity to compare.
                     if (item is not null && !typeof(TItem).IsValueType && !_drawn.Add(item)) continue;
                     template(item)(builder);
                 }
@@ -210,7 +212,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         if (SetWindow(_viewportTop, containerSize)) StateHasChanged();
     }
 
-    // The running sum of the heights, by index (the owner: a for, never foreach, never Sum); a stale index ends the walk quietly.
+    // The running sum of the heights, by an index for (no enumerator a writer could invalidate); a stale index ends the walk quietly.
     private void ComputeSums()
     {
         var items = Items;
@@ -284,7 +286,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        // A dispose completes whatever waits (the lead of leads: no caller sees an exception from a disposed call); it scrolls nothing.
+        // A dispose completes whatever waits (its caller must neither wait forever nor see an exception); it scrolls nothing.
         _disposed = true;
         _rendered?.TrySetResult();
         if (_jsInterop != null)

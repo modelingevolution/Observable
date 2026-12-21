@@ -10,7 +10,7 @@
 }
 else if (Mode == ObservableForEachMode.Virtualized)
 {
-    @* OUR OWN virtualized list (the owner 2026-12-21): items that know their height (IVirtualItem) are laid out by the exact sum of their
+    @* OUR OWN virtualized list: items that know their height (IVirtualItem) are laid out by the exact sum of their
        heights; ScrollToIndexAsync lands exactly. The same keyed / observed item bodies as below. *@
     <VirtualizedList @ref="_list" TItem="TItem" Items="ItemSource" Context="item">
         @if (IsNotifyPropertyChangedEnabled)
