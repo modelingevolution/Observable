@@ -210,5 +210,5 @@ your row counts, measure your own screen.
 `ObservableForEach` with `Mode = ObservableForEachMode.Virtualized` is our own virtualized list (copied from ASP.NET Core's `Virtualize`, v10.0.16, and changed): it draws only the window around the viewport, lays out the rest by the exact sum of the items' heights, and `ScrollToIndexAsync(index, ScrollAlign.Nearest | Center)` brings an item into the page and into view.
 
 - **An item needs its height:** the item type implements `IVirtualItem` (`double Height`, in CSS pixels). The mode is a run-time parameter, so the type system cannot require it; a type that does not implement it is refused at the first render with a `NotSupportedException` ("cannot place an item whose height it does not know").
-- **No `Filter` in this mode:** it is refused with a `NotSupportedException`; nobody uses the mode with a filter, so a filtered walk is a part with no user. Give it the filtered list.
+- **No `Filter` in this mode:** it is refused with a `NotSupportedException`. Give it the filtered list.
 - **A height changed in place is not followed:** the sums are computed again on a collection change or a new list. Raise a collection change, or give a new list (a stack gives a new list when a group folds).

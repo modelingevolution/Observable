@@ -26,7 +26,7 @@
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>
     </None>
-    <!-- The owner 2026-12-21 ("add ts"): Scripts/*.ts is the source; the TypeScript build step (tsconfig.json) writes wwwroot/*.js, which
+    <!-- Scripts/*.ts is the source; the TypeScript build step (tsconfig.json) writes wwwroot/*.js, which
          ships as the package's static web asset. Needs node on the build machine (the GitHub runner has it). -->
     <TypeScriptCompile Include="Scripts\**\*.ts" />
     <!-- The TypeScript build's settings are for this project's build only, not content for the package's consumers. -->

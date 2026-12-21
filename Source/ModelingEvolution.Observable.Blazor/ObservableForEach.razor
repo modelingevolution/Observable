@@ -167,7 +167,7 @@ else
                 $"{nameof(ObservableForEach<TItem>)}: Virtualized mode cannot place an item whose height it does not know: {typeof(TItem).Name} is not an {nameof(IVirtualItem)}.");
         if (Filter is not null)
             throw new NotSupportedException(
-                $"{nameof(ObservableForEach<TItem>)}: Virtualized mode takes no {nameof(Filter)} (nobody uses it with one; a filtered walk is a part with no user); give it the filtered list.");
+                $"{nameof(ObservableForEach<TItem>)}: Virtualized mode takes no {nameof(Filter)}: give it the filtered list.");
     }
 
     // The rows of one render (All). The index walk (For) reads the same item twice
