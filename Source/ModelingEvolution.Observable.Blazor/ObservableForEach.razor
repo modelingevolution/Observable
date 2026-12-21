@@ -153,10 +153,9 @@ else
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_disposed) return;
-        if (Mode == ObservableForEachMode.Virtualized && _list is { } list)
-            _ = InvokeAsync(list.Refresh);   // an add, a delete, a fold: the heights' running sum is computed again
-        else
-            _ = InvokeAsync(StateHasChanged);
+        // Virtualized too: this render hands the list its items again, and the list computes the heights' running sum again on every parameter
+        // set (an add, a delete, a fold); and an emptied source shows EmptyContent, which is this component's.
+        _ = InvokeAsync(StateHasChanged);
     }
 
     protected override void OnParametersSet()

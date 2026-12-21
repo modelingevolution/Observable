@@ -20,12 +20,17 @@ public class ObservableForEachVirtualizedTests
     private const int OverscanCount = 3;           // the list's overscan
     private const string Module = "./_content/ModelingEvolution.Observable.Blazor/virtualization.js";
 
+    // The list's script module of each context (set up once: a second SetupModule would be another handler with no calls recorded).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BunitContext, BunitJSModuleInterop> Modules = new();
+
     // A context whose JS runtime answers the list's script module (loose: every call is recorded, none answers anything).
     internal static BunitContext NewContext()
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+        var module = ctx.JSInterop.SetupModule(Module);
+        module.Mode = JSRuntimeMode.Loose;
+        Modules.Add(ctx, module);
         return ctx;
     }
     internal const int WindowSize = (int)(ViewportHeight / ItemHeight) + 2 * OverscanCount; // 16
@@ -73,7 +78,7 @@ public class ObservableForEachVirtualizedTests
     {
         // The argument the list passed to its module's init is a DotNetObjectReference<VirtualizedListJsInterop> (internal type), the object
         // its script calls back.
-        var module = ctx.JSInterop.SetupModule(Module);
+        var module = Modules.TryGetValue(ctx, out var m) ? m : throw new InvalidOperationException("make the context with NewContext()");
         var reference = module.Invocations.Where(i => i.Identifier == "init").Last().Arguments[0]!;
         var interop = reference.GetType().GetProperty("Value")!.GetValue(reference)!;
         var callback = interop.GetType().GetMethod(name)!;

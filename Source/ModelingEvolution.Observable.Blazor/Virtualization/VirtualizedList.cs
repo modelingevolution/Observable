@@ -45,7 +45,9 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
 
     private int _count;
 
-    // The viewport height the script last reported; 0 until it has.
+    // The viewport the script last reported (its top in px from the list's top, its height); height 0 until it has.
+    private double _viewportTop;
+
     private float _containerSize;
 
     private TaskCompletionSource? _rendered;
@@ -73,17 +75,6 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     private const int MaxItemCount = 100;
 
     /// <summary>
-    /// The items changed (an add, a delete, a group folding): computes the heights' running sum again and draws the window again. Called on the
-    /// renderer's dispatcher.
-    /// </summary>
-    public void Refresh()
-    {
-        ComputeSums();
-        KeepWindowInRange();
-        StateHasChanged();
-    }
-
-    /// <summary>
     /// Brings the item at <paramref name="index"/> into the page and into view: the window is set around it and drawn, then the script scrolls
     /// the list's scroll container to the item's exact offset (the sum of the heights before it). When the returned task completes, the item is
     /// in the page and in view. An index outside the list does nothing.
@@ -95,7 +86,10 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         var offset = _prefix[index];
         var height = _prefix[index + 1] - offset;
         var viewport = _containerSize > 0 ? _containerSize : (float)(height * MaxItemCount);
-        SetWindow(offset + height / 2 - viewport / 2, viewport);
+        // The window around the item is the viewport from now on (a parameter set before the script's next report keeps it there).
+        _viewportTop = offset + height / 2 - viewport / 2;
+        if (_containerSize <= 0) _containerSize = viewport;
+        SetWindow(_viewportTop, viewport);
         // The render may run inside StateHasChanged (and its after-render complete this source) before the await: hold it in a local.
         var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _rendered = rendered;
@@ -108,10 +102,15 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
+        // Every parameter set (the items handed again: an add, a delete, a fold): the running sum is computed again and the window follows the
+        // last reported viewport over the new sums; before the script has reported one, the first MaxItemCount items (and the overscan).
         ComputeSums();
-        if (_containerSize <= 0 && _last == 0)
+        if (_containerSize > 0) SetWindow(_viewportTop, _containerSize);
+        else
+        {
+            _first = 0;
             _last = Math.Min(_count, MaxItemCount + 2 * OverscanCount);
-        KeepWindowInRange();
+        }
     }
 
     /// <inheritdoc />
@@ -187,6 +186,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     {
         // The viewport's top is spacerSize px into the before-spacer, which starts at the list's top.
         _containerSize = containerSize;
+        _viewportTop = spacerSize;
         if (SetWindow(spacerSize, containerSize)) StateHasChanged();
     }
 
@@ -195,7 +195,8 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         // The viewport's bottom is spacerSize px above the after-spacer's bottom, which is the list's bottom.
         _containerSize = containerSize;
         var bottom = _prefix[Math.Min(_count, _prefix.Length - 1)] - spacerSize;
-        if (SetWindow(bottom - containerSize, containerSize)) StateHasChanged();
+        _viewportTop = bottom - containerSize;
+        if (SetWindow(_viewportTop, containerSize)) StateHasChanged();
     }
 
     // The running sum of the heights, by index (the owner: a for, never foreach, never Sum); a stale index ends the walk quietly.
@@ -267,15 +268,6 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
             else hi = mid - 1;
         }
         return lo;
-    }
-
-    // After a change the list may be shorter than the window: the window keeps its length and moves up inside the list.
-    private void KeepWindowInRange()
-    {
-        if (_last <= _count) return;
-        var length = _last - _first;
-        _last = _count;
-        _first = Math.Max(0, _count - length);
     }
 
     /// <inheritdoc />
