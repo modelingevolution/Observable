@@ -50,7 +50,13 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
 
     private float _containerSize;
 
+    // The scroll call waiting for its render (THE LAST ASKED: a newer call completes and replaces it); null when none waits.
     private TaskCompletionSource? _rendered;
+
+    private bool _disposed;
+
+    // The source of the last call asked (kept after its render, so a superseded caller can tell it is not the last).
+    private TaskCompletionSource? _lastAsked;
 
     // The item references drawn by the render in progress; empty between renders (it holds no item alive).
     private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
@@ -90,11 +96,16 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         _viewportTop = offset + height / 2 - viewport / 2;
         if (_containerSize <= 0) _containerSize = viewport;
         SetWindow(_viewportTop, viewport);
+        // THE LAST ASKED WINS (the lead of leads 2026-12-21): a call still waiting for its render is completed now, and it will not scroll.
+        _rendered?.TrySetResult();
         // The render may run inside StateHasChanged (and its after-render complete this source) before the await: hold it in a local.
         var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _rendered = rendered;
+        _lastAsked = rendered;
         StateHasChanged();
         await rendered.Task;
+        // Superseded by a newer call (its source is the current one now) or disposed: return quietly, no scroll. An identity compare: no counter.
+        if (_disposed || !ReferenceEquals(_lastAsked, rendered)) return;
         if (_jsInterop is not null)
             await _jsInterop.ScrollToOffsetAsync(_spacerBefore, offset, height, align);
     }
@@ -273,7 +284,9 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        _rendered?.TrySetCanceled();
+        // A dispose completes whatever waits (the lead of leads: no caller sees an exception from a disposed call); it scrolls nothing.
+        _disposed = true;
+        _rendered?.TrySetResult();
         if (_jsInterop != null)
         {
             await _jsInterop.DisposeAsync();

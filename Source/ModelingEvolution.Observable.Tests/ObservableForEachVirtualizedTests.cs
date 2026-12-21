@@ -284,7 +284,7 @@ public class ObservableForEachVirtualizedTests
             .Add(p => p.ItemSource, new List<Plain> { new("a") })
             .Add(p => p.Mode, ObservableForEachMode.Virtualized)
             .Add(p => p.ChildContent, _ => _ => { }));
-        act.Should().Throw<NotSupportedException>().WithMessage("*Plain is not an IVirtualItem*");
+        act.Should().Throw<NotSupportedException>().WithMessage("*cannot place an item whose height it does not know*Plain is not an IVirtualItem*");
     }
 
     [Fact]
