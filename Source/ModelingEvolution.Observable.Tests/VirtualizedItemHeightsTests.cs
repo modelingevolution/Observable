@@ -142,6 +142,84 @@ public class VirtualizedItemHeightsTests
         ((double)scroll.Arguments[2]!).Should().Be(rows[800].Height);
     }
 
+    /// <summary>Calls ScrollToIndexAsync during a render batch, as a page does when two presses land before the list has drawn (in Blazor Server
+    /// the after-render waits for the browser's acknowledgement of the batch, so a second call can come before it). bUnit renders synchronously
+    /// outside a batch, so the calls are made from a child's parameter set, which runs INSIDE the host's render batch: the list's own render is
+    /// then queued, and its after-render comes once, after both calls.</summary>
+    private sealed class DuringABatch : ComponentBase
+    {
+        [Parameter] public IReadOnlyList<Row> Rows { get; set; } = [];
+        [Parameter] public int[] Asks { get; set; } = [];
+        [Parameter] public bool RemoveList { get; set; }
+
+        public ObservableForEach<Row>? List;
+        public readonly List<Task> Calls = [];
+
+        private sealed class Trigger : ComponentBase
+        {
+            [Parameter] public Action Fire { get; set; } = () => { };
+            protected override void OnParametersSet() => Fire();
+        }
+
+        private void Fire()
+        {
+            if (List is null) return;
+            for (var i = 0; i < Asks.Length; i++) Calls.Add(List.ScrollToIndexAsync(Asks[i], ScrollAlign.Nearest));
+        }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder b)
+        {
+            b.OpenComponent<Trigger>(0);
+            b.AddAttribute(1, nameof(Trigger.Fire), (Action)Fire);
+            b.CloseComponent();
+            if (RemoveList) return;
+            b.OpenComponent<ObservableForEach<Row>>(2);
+            b.AddAttribute(3, nameof(ObservableForEach<Row>.ItemSource), Rows);
+            b.AddAttribute(4, nameof(ObservableForEach<Row>.Mode), ObservableForEachMode.Virtualized);
+            b.AddAttribute(5, nameof(ObservableForEach<Row>.ChildContent), Fragment);
+            b.AddComponentReferenceCapture(6, r => List = (ObservableForEach<Row>)r);
+            b.CloseComponent();
+        }
+    }
+
+    /// <summary>THE LAST ASKED WINS (the lead of leads, 2026-12-21): a second call before the first one's render COMPLETES the first one's task
+    /// (it neither hangs nor throws) and only the last index is scrolled to.</summary>
+    [Fact]
+    public void A_second_scroll_call_before_the_render_completes_the_first_and_only_the_last_is_scrolled_to()
+    {
+        using var ctx = Context(out var module);
+        var rows = Rows(1000);
+        var host = ctx.Render<DuringABatch>(ps => ps.Add(p => p.Rows, rows));
+
+        host.Render(ps => ps.Add(p => p.Rows, rows).Add(p => p.Asks, new[] { 100, 800 }));
+
+        host.WaitForAssertion(() =>
+        {
+            host.Instance.Calls.Should().HaveCount(2);
+            host.Instance.Calls.Should().OnlyContain(t => t.IsCompletedSuccessfully, "the first is completed by the second, the second by the render");
+        }, TimeSpan.FromSeconds(5));
+        var scrolls = module.Invocations.Where(i => i.Identifier == "scrollToOffset").ToList();
+        scrolls.Should().ContainSingle("only the last asked is scrolled to");
+        ((double)scrolls[0].Arguments[1]!).Should().Be(Before(rows, 800));
+    }
+
+    /// <summary>A dispose while a call waits for its render COMPLETES that call (the lead of leads: no caller sees an exception from a disposed
+    /// call): the task completes successfully, nothing throws, nothing is scrolled.</summary>
+    [Fact]
+    public void A_dispose_while_a_scroll_call_waits_completes_it_quietly_and_scrolls_nothing()
+    {
+        using var ctx = Context(out var module);
+        var rows = Rows(1000);
+        var host = ctx.Render<DuringABatch>(ps => ps.Add(p => p.Rows, rows));
+
+        // In ONE render: the call is made (its list render queued), then the list leaves the page and is disposed before that render.
+        host.Render(ps => ps.Add(p => p.Rows, rows).Add(p => p.Asks, new[] { 800 }).Add(p => p.RemoveList, true));
+
+        host.WaitForAssertion(() => host.Instance.Calls.Should().ContainSingle().Which.IsCompleted.Should().BeTrue(), TimeSpan.FromSeconds(5));
+        host.Instance.Calls[0].IsCompletedSuccessfully.Should().BeTrue("a disposed call returns quietly, not cancelled, not faulted");
+        module.Invocations.Where(i => i.Identifier == "scrollToOffset").Should().BeEmpty("nothing is scrolled after a dispose");
+    }
+
     [Fact]
     public void A_change_between_renders_computes_the_sums_again()
     {
