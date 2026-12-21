@@ -220,6 +220,25 @@ public class VirtualizedItemHeightsTests
         module.Invocations.Where(i => i.Identifier == "scrollToOffset").Should().BeEmpty("nothing is scrolled after a dispose");
     }
 
+    /// <summary>A call made AFTER the list was disposed returns (a disposed component queues no render, so a call that waited for one would never
+    /// return): it completes successfully, throws nothing, scrolls nothing.</summary>
+    [Fact]
+    public async Task A_scroll_call_after_the_dispose_returns_at_once_and_scrolls_nothing()
+    {
+        using var ctx = Context(out var module);
+        var rows = Rows(1000);
+        var cut = Render(ctx, rows);
+        var forEach = cut.Instance;
+        await ctx.DisposeComponentsAsync();
+
+        Task call = Task.CompletedTask;
+        await ctx.Renderer.Dispatcher.InvokeAsync(() => { call = forEach.ScrollToIndexAsync(800); });
+
+        (await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(call, "the call returns: it does not wait for a render");
+        call.IsCompletedSuccessfully.Should().BeTrue("a call after the dispose returns quietly");
+        module.Invocations.Where(i => i.Identifier == "scrollToOffset").Should().BeEmpty("nothing is scrolled after a dispose");
+    }
+
     [Fact]
     public void A_change_between_renders_computes_the_sums_again()
     {
