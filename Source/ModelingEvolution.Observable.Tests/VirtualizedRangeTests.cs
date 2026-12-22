@@ -292,6 +292,33 @@ public class VirtualizedRangeTests
         splices.Any(s => s.TryGetProperty("followEnd", out _)).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task FollowEnd_keeps_both_appends_when_the_source_is_ahead_of_its_notices()
+    {
+        using var ctx = Context(out var module);
+        var source = new ObservableCollection<string> { "a" };
+        using var projection = new ObservableCollectionView<Row, string>(name => new Row(name, 48), source);
+        // Count is delivered while the first Add is still queued. Queue the second Add behind it.
+        projection.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(projection.Count) && projection.Count == 2) source.Add("c");
+        };
+        var deliveries = new List<(int At, int Count)>();
+        projection.CollectionChanged += (_, e) => deliveries.Add((e.NewStartingIndex, projection.Count));
+        using var view = new ObservableCollectionView<Row>(projection);
+        var cut = Render(ctx, view);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () => source.Add("b"));
+
+        deliveries.Should().Equal((1, 3), (2, 3));
+        var splices = module.Invocations.Where(i => i.Identifier == "diff")
+            .SelectMany(i => JsonSerializer.SerializeToElement(i.Arguments[1], JsonSerializerOptions.Web).EnumerateArray())
+            .ToArray();
+        splices.Select(s => s.GetProperty("at").GetInt32()).Should().Equal(1, 2);
+        splices.Select(s => s.TryGetProperty("followEnd", out var follow) && follow.GetBoolean()).Should().Equal(true, true);
+    }
+
     private sealed class RangeSource : List<string>, INotifyCollectionChanged
     {
         public event NotifyCollectionChangedEventHandler? CollectionChanged;
