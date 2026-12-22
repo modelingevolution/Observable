@@ -18,6 +18,7 @@ namespace ModelingEvolution.Observable;
 /// <typeparam name="TDst">The destination (view-model) item type, must implement <see cref="IViewFor{TSrc}"/> and <see cref="IEquatable{TDst}"/>.</typeparam>
 /// <typeparam name="TSrc">The source item type.</typeparam>
 public class ObservableCollectionView<TDst, TSrc> :
+    IClassifiesAppends,
     IObservableCollectionView<TDst, TSrc>,
     INotifyCollectionChanged,
     INotifyPropertyChanged,

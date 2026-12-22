@@ -13,6 +13,7 @@ namespace ModelingEvolution.Observable
     /// </summary>
     /// <typeparam name="T">The type of elements in the collection.</typeparam>
     public class ObservableCollectionView<T> :
+    IClassifiesAppends,
     INotifyCollectionChanged,
     INotifyPropertyChanged,
     IList<T>,
@@ -204,8 +205,9 @@ namespace ModelingEvolution.Observable
             if (args.Action == NotifyCollectionChangedAction.Add)
             {
                 var rows = args.NewItems!.OfType<T>().Where(x => this._filter(x)).ToList();
-                bool appended = args is not ViewOnlyAdd && args.NewStartingIndex >= 0
-                    && args.NewStartingIndex + args.NewItems!.Count == this._internal.Count;
+                // A view can be ahead of its queued notices. Trust its decision at insertion.
+                bool appended = args is not ViewOnlyAdd && (this._internal is IClassifiesAppends
+                    || args.NewStartingIndex >= 0 && args.NewStartingIndex + args.NewItems!.Count == this._internal.Count);
                 if (this._comparer == null)
                     this._filtered.InsertRange(rows, appended);
                 else

@@ -3,6 +3,9 @@ using System.Collections.Specialized;
 
 namespace ModelingEvolution.Observable;
 
+// These views mark every Add except a source append that also lands at the view's end.
+internal interface IClassifiesAppends { }
+
 // Keep the origin on each Add, including when a view queues it or feeds another view.
 internal sealed class ViewOnlyAdd : NotifyCollectionChangedEventArgs
 {
@@ -16,7 +19,7 @@ internal sealed class ViewRows<T> : ObservableCollection<T>
     protected override void InsertItem(int index, T item) => InsertCore(index, item, viewOnly: true);
 
     internal void InsertFromSource(int index, T item, bool appended)
-        => InsertCore(index, item, viewOnly: !appended);
+        => InsertCore(index, item, viewOnly: !appended || index != Items.Count);
 
     internal void InsertRange(List<T> rows, bool appended = false, int? at = null)
         => InsertRangeCore(at, rows, viewOnly: !appended);
