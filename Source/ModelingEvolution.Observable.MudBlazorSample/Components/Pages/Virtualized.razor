@@ -22,6 +22,7 @@
         <MudButton Variant="Variant.Filled" OnClick="() => _source.Insert(0, ++_next)">Add at top</MudButton>
         <MudButton Variant="Variant.Filled" OnClick="() => _source.Insert(_source.Count / 2, ++_next)">Add in middle</MudButton>
         <MudButton Variant="Variant.Filled" OnClick="() => _source.Add(++_next)">Add at end</MudButton>
+        <MudSwitch T="bool" @bind-Value="_followEnd" Label="Follow end" />
         <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source.RemoveAt(0)">Remove first</MudButton>
         <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source.Move(0, _source.Count - 1)">Move first to end</MudButton>
         <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source[0] = ++_next">Replace first</MudButton>
@@ -50,6 +51,7 @@
     private ObservableCollection<int> _source = new();
     private ObservableCollectionView<ListRow, int> _view = default!;
     private int _next;
+    private bool _followEnd;
     private string _search = "";
 
     protected override void OnInitialized()

@@ -93,6 +93,35 @@ for (const navigate of [false, true]) {
       expect(await list.evaluate(el => el.firstElementChild === window.emptySpacer)).toBe(true);
     });
 
+    test('follow end is opt-in and brings the appended row into view', async ({ page }) => {
+      const list = await open(page, navigate);
+      await checkList(list, source());
+      const end = await list.evaluate(el => el.scrollTop);
+      const height = await list.evaluate(el => el.scrollHeight);
+      await click(page, 'Add at end');
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height + row(1001).height);
+      expect(await list.evaluate(el => el.scrollTop)).toBe(end);
+
+      await page.getByText('Follow end', { exact: true }).click();
+      await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect(list.locator('[data-id="1001"]')).toBeInViewport({ ratio: 1 });
+      await click(page, 'Add at end');
+      await expect(list.locator('[data-id="1002"]')).toBeInViewport({ ratio: 1 });
+    });
+
+    test('follow end preserves the reading position in the middle', async ({ page }) => {
+      const list = await open(page, navigate);
+      await page.getByText('Follow end', { exact: true }).click();
+      await checkList(list, source());
+      const height = await list.evaluate(el => el.scrollHeight);
+      await list.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+      await expect(list.locator('[data-id="502"]')).toBeInViewport();
+      await click(page, 'Add at end');
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height + row(1001).height);
+      expect(await list.evaluate(el => el.scrollTop)).toBe(height / 2);
+      await expect(list.locator('[data-id="502"]')).toBeInViewport();
+    });
+
     test('another source and a subsequent edit', async ({ page }) => {
       const list = await open(page, navigate);
       await checkList(list, source());
