@@ -41,11 +41,13 @@ public class ObservableCollectionView<TDst, TSrc> :
     private readonly Dictionary<SourceKey, Kept> _kept = [];
 
     // The view's own gate: one change at a time. Nobody is told anything while it is held: what a change says waits in _toSay, and is said, in the
-    // order the changes were made, by one thread at a time after the gate is left. Readers take nothing.
+    // order the changes were made, by one thread at a time after the gate is left. Readers take nothing. The source's own gate is never taken: a
+    // listener of the source may wait, on the writer's thread, for the very thread that changes the filter or makes a view.
     private readonly object _gate = new();
     private readonly Queue<Notice> _toSay = new();
     private bool _changing;
     private bool _saying;
+    private bool _nothingHeard = true;   // no notice of the source yet
     private bool _outOfStep;   // the visible rows are not what the slots say: the whole list is compared before a notice is applied
 
     private Predicate<TDst> _filter;
@@ -202,6 +204,10 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     private void OnSourceChanged(object? sender, NotifyCollectionChangedEventArgs e) => Change(() =>
     {
+        // The first notice may be of a change made just before the source was read: then the slots have it. An item replaced says itself again.
+        bool known = _nothingHeard && e.Action != NotifyCollectionChangedAction.Replace && SlotsAreTheSource();
+        _nothingHeard = false;
+        if (known) return;
         if (_outOfStep) CompareAll();
         if (Apply(e)) return;
         ReadSource();
@@ -306,22 +312,21 @@ public class ObservableCollectionView<TDst, TSrc> :
         return place;
     }
 
-    // A reset: the source is read again, by an index walk; one a writer shrinks meanwhile ends the walk (its notice follows). A row whose item is
-    // still there is kept.
+    private bool SlotsAreTheSource()
+    {
+        if (_slots.Count != _internal.Count) return false;
+        for (int i = 0; i < _slots.Count; i++)
+            if (!KeyOf(_slots[i].Kept.Row).Equals(new SourceKey(_internal[i]))) return false;
+        return true;
+    }
+
+    // The source read whole, at the start and at a reset. An enumeration of the library's own collection is of one state of it, whatever a writer
+    // does meanwhile (an index walk would not be). A row whose item is still there is kept.
     private void ReadSource()
     {
         List<Slot> before = [.. _slots];
         _slots.Clear();
-        for (int i = 0; i < _internal.Count; i++)
-        {
-            TSrc src;
-            try
-            {
-                src = _internal[i];
-            }
-            catch (ArgumentOutOfRangeException) { break; }
-            _slots.Add(new Slot(Come(src), false));
-        }
+        foreach (TSrc src in _internal) _slots.Add(new Slot(Come(src), false));
         for (int i = 0; i < before.Count; i++) Go(before[i].Kept);
     }
 
@@ -407,12 +412,12 @@ public class ObservableCollectionView<TDst, TSrc> :
         _filtered = new ObservableCollection<TDst>();
         if (src is not INotifyCollectionChanged collectionChanged)
             throw new ArgumentException("src must implement INotifyCollectionChanged");
-        // Reading the source and listening to it are one step for a source that says its changes under its own gate.
-        lock ((src as ICollection)?.SyncRoot ?? _gate)
+        lock (_gate)
         {
+            // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
+            collectionChanged.CollectionChanged += OnSourceChanged;
             ReadSource();
             CompareAll();
-            collectionChanged.CollectionChanged += OnSourceChanged;
         }
         _filtered.CollectionChanged += (_, e) =>
         {

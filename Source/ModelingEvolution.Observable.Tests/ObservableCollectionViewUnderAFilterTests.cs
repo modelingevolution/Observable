@@ -200,6 +200,52 @@ public class ObservableCollectionViewUnderAFilterTests
         _said.Should().Equal("Remove 1", "Add 3");
     }
 
+    /// <summary>One listener of the program waits for the page's thread (it writes there); that thread is folding, or opening a second list.</summary>
+    [Fact]
+    public async Task A_listener_of_the_program_may_wait_for_the_thread_that_folds_or_opens_a_list()
+    {
+        var page = Task.CompletedTask;
+        var done = false;
+        ((INotifyCollectionChanged)_program).CollectionChanged += (_, _) =>
+        {
+            page = Task.Run(() =>
+            {
+                _rows.Filter = r => r.Source.Name is not "c" and not "b";
+                using var second = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), _program);
+                second.Select(r => r.Source.Name).Should().Equal("a", "b", "c", "d", "e", "f");
+            });
+            done = page.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        await Task.Run(() => _program.Add(new Step("f")));
+        await page;
+
+        done.Should().BeTrue("neither takes the program's own lock, which its writer holds");
+        Shown().Should().Be("a d e f");
+    }
+
+    [Fact]
+    public async Task A_list_opened_while_another_thread_edits_shows_the_program_as_it_ends()
+    {
+        for (var round = 0; round < 200; round++)
+        {
+            var program = new ObservableCollection<Step>(Enumerable.Range(0, 50).Select(i => new Step($"s{i}")));
+            var editing = Task.Run(() =>
+            {
+                for (var i = 0; i < 40; i++)
+                {
+                    program.Insert(i, new Step($"n{i}"));
+                    program.Move(i, 0);
+                    if (i % 2 == 0) program.RemoveAt(program.Count - 1);
+                }
+            });
+            using var rows = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program);
+            await editing;
+
+            rows.Select(r => r.Source).Should().Equal(program);
+        }
+    }
+
     [Fact]
     public void A_screen_that_starts_to_listen_while_a_change_is_being_told_is_not_told_of_what_it_read()
     {
