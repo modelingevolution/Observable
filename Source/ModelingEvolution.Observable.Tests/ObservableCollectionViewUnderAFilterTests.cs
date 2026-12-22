@@ -248,6 +248,36 @@ public class ObservableCollectionViewUnderAFilterTests
     }
 
     [Fact]
+    public void One_step_changed_allocates_nothing_that_grows_with_the_list()
+    {
+        static long BytesOfOneMove(int count)
+        {
+            var program = new ObservableCollection<Step>(Enumerable.Range(0, count).Select(i => new Step("s")));
+            using var rows = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program) { Filter = r => !r.Source.Folded };
+            program.Move(1, count - 2);   // the first one compiles
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            program.Move(1, count - 2);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        BytesOfOneMove(10_000).Should().BeLessThan(2 * BytesOfOneMove(1_000), "ten times the steps, the same notice; only the list's own tree is a little deeper");
+    }
+
+    [Fact]
+    public void A_filter_that_fails_once_leaves_the_list_right_after_the_next_change()
+    {
+        var fails = false;
+        _rows.Filter = r => fails ? throw new InvalidOperationException("the filter failed") : !r.Source.Folded;
+        fails = true;
+        _program.Invoking(p => p.Insert(1, new Step("x"))).Should().Throw<InvalidOperationException>();
+        fails = false;
+
+        _program.Add(new Step("y"));
+
+        Shown().Should().Be("a x c d e y");
+    }
+
+    [Fact]
     public void A_step_added_to_a_sorted_list_stands_after_its_equals_before_it_in_the_program()
     {
         _rows.SortBy(r => r.Source.Name[0]);
