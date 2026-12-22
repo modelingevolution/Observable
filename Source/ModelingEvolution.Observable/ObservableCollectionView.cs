@@ -50,7 +50,6 @@ public class ObservableCollectionView<TDst, TSrc> :
     private readonly object _gate = new();
     private readonly Queue<Notice> _toSay = new();
     private readonly Action<NotifyCollectionChangedEventArgs> _hear;
-    private bool _changing;
     private bool _saying;
 
     /// <summary>Initializes a new instance that projects and observes the given source list.</summary>
@@ -413,26 +412,9 @@ public class ObservableCollectionView<TDst, TSrc> :
         edit();
     });
 
-    // A change the filter or the converter makes in the middle of one is part of it.
     private void Change<T>(Action<T> change, T with)
     {
-        lock (_gate)
-        {
-            if (_changing)
-            {
-                change(with);
-                return;
-            }
-            _changing = true;
-            try
-            {
-                change(with);
-            }
-            finally
-            {
-                _changing = false;
-            }
-        }
+        lock (_gate) change(with);
         Say();
     }
 
