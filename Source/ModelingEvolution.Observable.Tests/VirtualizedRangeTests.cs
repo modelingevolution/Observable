@@ -267,6 +267,28 @@ public class VirtualizedRangeTests
     }
 
     [Fact]
+    public async Task FollowEnd_ignores_an_insert_before_a_hidden_tail_and_the_tail_becoming_visible()
+    {
+        using var ctx = Context(out var module);
+        var source = new ObservableCollection<Row>(Rows(3));
+        using var view = new ObservableCollectionView<Row>(source) { Filter = row => row.Name != "r2" };
+        var cut = Render(ctx, view);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () =>
+        {
+            source.Insert(2, new Row("inserted", 56));
+            view.Filter = null!;
+        });
+
+        var splices = module.Invocations.Where(i => i.Identifier == "diff")
+            .SelectMany(i => JsonSerializer.SerializeToElement(i.Arguments[1], JsonSerializerOptions.Web).EnumerateArray())
+            .ToArray();
+        splices.Select(s => s.GetProperty("at").GetInt32()).Should().Equal(2, 3);
+        splices.Any(s => s.TryGetProperty("followEnd", out _)).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_fold_of_many_rows_is_one_render_and_one_message()
     {
         using var ctx = Context(out var module);

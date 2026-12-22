@@ -34,7 +34,7 @@ public class ObservableCollectionView<TDst, TSrc> :
 {
     private readonly Func<TSrc, TDst> _convertItem;
     private readonly IList<TSrc> _internal;
-    private readonly ObservableCollection<TDst> _filtered;
+    private readonly ViewRows<TDst> _filtered;
     private Predicate<TDst>? _filter;
     private IComparer<TDst>? _comparer;
 
@@ -61,7 +61,7 @@ public class ObservableCollectionView<TDst, TSrc> :
             throw new ArgumentException("src must implement INotifyCollectionChanged");
         _convertItem = convertItem;
         _internal = src;
-        _filtered = new ObservableCollection<TDst>();
+        _filtered = new ViewRows<TDst>();
         _hear = Hear;
         lock (_gate)
         {
@@ -172,7 +172,8 @@ public class ObservableCollectionView<TDst, TSrc> :
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add when e.NewStartingIndex >= 0:
-                for (int i = 0; i < e.NewItems!.Count; i++) Added(e.NewStartingIndex + i, (TSrc)e.NewItems[i]!);
+                bool appended = e is not ViewOnlyAdd && e.NewStartingIndex == _slots.Count;
+                for (int i = 0; i < e.NewItems!.Count; i++) Added(e.NewStartingIndex + i, (TSrc)e.NewItems[i]!, appended);
                 return true;
             case NotifyCollectionChangedAction.Remove when e.OldStartingIndex >= 0:
                 for (int i = 0; i < e.OldItems!.Count; i++) Removed(e.OldStartingIndex);
@@ -188,12 +189,12 @@ public class ObservableCollectionView<TDst, TSrc> :
         }
     }
 
-    private void Added(int at, TSrc src)
+    private void Added(int at, TSrc src, bool appended)
     {
         Kept kept = Come(src);
         bool shown = Passes(kept.Row);
         _slots.Insert(at, new Slot(kept, shown));
-        if (shown) _filtered.Insert(PlaceOf(at), kept.Row);
+        if (shown) _filtered.InsertFromSource(PlaceOf(at), kept.Row, appended);
     }
 
     private void Removed(int at)

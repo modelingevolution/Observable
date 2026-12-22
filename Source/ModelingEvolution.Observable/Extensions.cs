@@ -26,7 +26,7 @@ namespace ModelingEvolution.Observable
     IDisposable
     {
         private readonly IList<T> _internal;
-        private readonly ObservableCollection<T> _filtered;
+        private readonly ViewRows<T> _filtered;
         private Predicate<T> _filter;
         private IComparer<T> _comparer;
 
@@ -166,7 +166,7 @@ namespace ModelingEvolution.Observable
         public ObservableCollectionView(IList<T> src = null)
         {
             this._internal = src ?? (IList<T>)new ObservableCollection<T>();
-            this._filtered = new ObservableCollection<T>();
+            this._filtered = new ViewRows<T>();
             this._filtered.AddRange<T>((IEnumerable<T>)this._internal);
             if (!(this._internal is INotifyCollectionChanged collectionChanged))
                 throw new ArgumentException("Source collection must implement INotifyCollectionChanged");
@@ -197,13 +197,10 @@ namespace ModelingEvolution.Observable
             if (args.Action == NotifyCollectionChangedAction.Add)
             {
                 T[] array = args.NewItems.OfType<T>().Where<T>((Func<T, bool>)(x => this._filter(x))).ToArray<T>();
-                if (this._comparer != null)
-                {
-                    foreach (T item in array)
-                        this._filtered.InsertSorted(item, this._comparer);
-                }
-                else
-                    this._filtered.AddRange<T>((IEnumerable<T>)array);
+                bool appended = args is not ViewOnlyAdd && args.NewStartingIndex >= 0
+                    && args.NewStartingIndex + args.NewItems.Count == this._internal.Count;
+                foreach (T item in array)
+                    this._filtered.AddFromSource(item, this._comparer, appended);
             }
             else if (args.Action == NotifyCollectionChangedAction.Remove)
             {

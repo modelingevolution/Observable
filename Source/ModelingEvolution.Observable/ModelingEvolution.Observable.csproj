@@ -18,6 +18,7 @@
     <Authors>ModelingEvolution Team</Authors>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ModelingEvolution.Observable.Blazor" />
     <None Include=".\README.md">
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>

@@ -220,6 +220,9 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
     }
 
     protected virtual void InsertItem(int index, T item)
+        => InsertCore(index, item, viewOnly: false);
+
+    private protected void InsertCore(int index, T item, bool viewOnly)
     {
         lock (_writeGate)
         {
@@ -230,7 +233,9 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
             Publish(_items.Insert(index, item));
             OnCountPropertyChanged();
             OnIndexerPropertyChanged();
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
+            OnCollectionChanged(viewOnly
+                ? new ViewOnlyAdd(item, index)
+                : new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
         }
     }
 
