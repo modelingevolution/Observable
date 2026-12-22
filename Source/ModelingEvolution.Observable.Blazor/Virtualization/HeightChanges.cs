@@ -1,8 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace ModelingEvolution.Observable.Blazor.Virtualization;
 
 /// <summary>One change of the rows as the browser applies it to its heights: at row <paramref name="At"/>, <paramref name="Remove"/> rows go and the
 /// rows of <paramref name="Insert"/> (a runs array) come.</summary>
-internal readonly record struct HeightSplice(int At, int Remove, double[] Insert);
+internal readonly record struct HeightSplice(int At, int Remove, double[] Insert,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FollowEnd = false);
 
 /// <summary>
 /// The changes the items said and the browser was not told yet. Written on the thread that says a change of the items, taken by the list after a render.
@@ -35,11 +38,11 @@ internal sealed class HeightChanges
         }
     }
 
-    public void Splice(object start, int at, int remove, double[] insert)
+    public void Splice(object start, int at, int remove, double[] insert, bool followEnd = false)
     {
         lock (_said)
         {
-            if (ReferenceEquals(start, _start)) _said.Add(new HeightSplice(at, remove, insert));
+            if (ReferenceEquals(start, _start)) _said.Add(new HeightSplice(at, remove, insert, followEnd));
         }
     }
 

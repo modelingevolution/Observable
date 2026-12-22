@@ -82,6 +82,10 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     [Parameter]
     public int OverscanCount { get; set; } = 3;
 
+    /// <summary>Scroll to appended items if any part of the previous last row was visible. Off by default.</summary>
+    [Parameter]
+    public bool FollowEnd { get; set; }
+
     // The spacers' tag and the first paint's items (beside the overscan), drawn before the script has asked anything: constants.
     private const string SpacerElement = "div";
 
@@ -160,7 +164,8 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!));
+                // Only an Add can follow. A Move also inserts rows, possibly at the end.
+                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!), FollowEnd);
                 break;
             case NotifyCollectionChangedAction.Remove:
                 _changes.Splice(start, e.OldStartingIndex, e.OldItems!.Count, []);

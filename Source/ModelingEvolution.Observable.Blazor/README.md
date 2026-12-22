@@ -25,6 +25,8 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
   Tested with 3000 mixed changes from another thread during scrolling: no exception, and the right rows once the changes stop.
 - `Filter` is not supported here (`NotSupportedException`): give the list a filtered collection (`ObservableCollectionView`).
 - `EmptyContent` behaves as in `All` (shown when the source has no items).
+- Set `FollowEnd="true"` to bring an appended row into view when any part of the previous last row was visible.
+  Scrolling away pauses following, even if overscan still renders that row. The default is off.
 - The list renders the rows in the viewport and `OverscanCount` rows beyond it on each side (default 3); before the browser has asked, the first
   100 rows and twice the overscan. Measure the overscan for your list.
 

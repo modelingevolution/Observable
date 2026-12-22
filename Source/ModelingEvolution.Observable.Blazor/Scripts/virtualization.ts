@@ -113,6 +113,7 @@ interface ListState {
   asked: Range;               // the last range asked (the first paint's at init)
   inFlight: boolean;
   pending: Range | null;      // ONE slot: the newest ask waiting for the answer in flight
+  followTo?: number;          // scroll position requested by an append until its rows and spacers agree
   waiters: (() => void)[];    // scrollToIndex calls waiting for the next answer
   observers: { intersection: IntersectionObserver; before: MutationObserver; after: MutationObserver };
 }
@@ -207,17 +208,20 @@ export function init(dotNetHelper: DotNetObject, spacerBefore: HTMLElement, spac
   setSpacers(state, rendered);
 }
 
-// The viewport's height and top inside the list (px from the list's top: the before-spacer is the list's first element).
-function viewportWindow(state: ListState): Range {
+// The viewport relative to the list. Its top can be negative when content precedes the list.
+function viewport(state: ListState): { top: number; height: number } {
   const container = state.scroller;
   const viewTop = container === document.documentElement || container === document.scrollingElement ? 0 : container.getBoundingClientRect().top;
-  const view = container.clientHeight || window.innerHeight;
-  const listTop = state.spacerBefore.getBoundingClientRect().top - viewTop + container.scrollTop;
-  return windowOf(state.runs, Math.max(0, container.scrollTop - listTop), view, state.overscan);
+  return { top: viewTop - state.spacerBefore.getBoundingClientRect().top, height: container.clientHeight || window.innerHeight };
+}
+
+function viewportWindow(state: ListState): Range {
+  const { top, height } = viewport(state);
+  return windowOf(state.runs, Math.max(0, top), height, state.overscan);
 }
 
 // The spacers around a range, from the browser's own sums (as today: a fixed height, flex-shrink 0).
-function setSpacers(state: ListState, range: Range): void {
+function setSpacers(state: ListState, range: Range): number {
   const total = offsetOf(state.runs, rowCount(state.runs));
   const before = offsetOf(state.runs, range.first);
   const after = total - offsetOf(state.runs, Math.min(rowCount(state.runs), range.first + range.count));
@@ -225,6 +229,7 @@ function setSpacers(state: ListState, range: Range): void {
   state.spacerBefore.style.flexShrink = '0';
   state.spacerAfter.style.height = `${Math.max(0, after)}px`;
   state.spacerAfter.style.flexShrink = '0';
+  return total;
 }
 
 // Asks for the window the viewport now needs: when its indices changed, or always (a diff touched the window).
@@ -254,17 +259,24 @@ function answered(dotNetHelper: DotNetObject, rendered: Range | null): void {
   if (!state) return;   // disposed: the pending ask is dropped, nothing is sent
   state.inFlight = false;
   if (rendered) {
+    // The new rows can be shorter than the ones they replaced. With the old spacers still in place
+    // the browser can clamp the scroll. Restore it only if the reader is still at that temporary limit.
+    const { scroller, followTo } = state;
+    const clamped = followTo !== undefined && scroller.scrollTop < followTo &&
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight;
     state.rendered = rendered;
     setSpacers(state, rendered);   // from the range the answer SAYS it rendered: never ahead of the rows in the page
+    if (clamped) scroller.scrollTop = followTo;
   }
   const next = state.pending;
   state.pending = null;
+  if (!next) state.followTo = undefined;
   if (next) send(dotNetHelper, state, next);
   else for (const done of state.waiters.splice(0)) done();
 }
 
 /** One change of the rows: at row `at`, `remove` rows go and the rows of `insert` (a runs array) come. */
-export interface Splice { at: number; remove: number; insert: number[]; }
+export interface Splice { at: number; remove: number; insert: number[]; followEnd?: boolean; }
 
 /**
  * The rows changed: the splices are applied in order to the heights the browser holds. The spacers are set from the browser's own sums at once;
@@ -273,14 +285,28 @@ export interface Splice { at: number; remove: number; insert: number[]; }
 export function diff(dotNetHelper: DotNetObject, splices: Splice[]): void {
   const state = lists.get(dotNetHelper._id);
   if (!state) return;
+  const previous = state.runs;
+  let appended = false;
   let touched = false;
   for (let i = 0; i < splices.length; i++) {
-    const { at, remove, insert } = splices[i];
+    const { at, remove, insert, followEnd } = splices[i];
+    if (followEnd && at === rowCount(state.runs)) appended = true;
     const inserted = decodeRuns(insert);
     state.runs = spliceRuns(state.runs, at, remove, inserted);
     touched ||= at < state.rendered.first + state.rendered.count && at + Math.max(remove, rowCount(inserted)) >= state.rendered.first;
   }
-  setSpacers(state, state.rendered);
+  const total = setSpacers(state, state.rendered);
+  state.followTo = undefined;
+  if (appended && previous.length) {
+    // Test the old last row against the actual viewport once for the whole batch, excluding overscan.
+    const { top, height } = viewport(state);
+    const end = offsetOf(previous, rowCount(previous));
+    const lastHeight = previous[previous.length - 1].height;
+    if (lastHeight > 0 && top < end && top + height > end - lastHeight && total > top + height) {
+      state.followTo = state.scroller.scrollTop + total - (top + height);
+      state.scroller.scrollTop = state.followTo;
+    }
+  }
   askWindow(dotNetHelper, touched);
 }
 

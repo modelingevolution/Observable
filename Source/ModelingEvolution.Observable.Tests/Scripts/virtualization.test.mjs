@@ -210,6 +210,63 @@ test('scroll to index, nearest: a row in view does not move; one below lands at 
   assert.equal(dom.container.scrollTop, 21 * 48 - 500, 'brought just inside the bottom edge');
 });
 
+// A 500 px viewport over 100 rows of 40 px, with the last rows already rendered.
+function nearEnd(top = 3500) {
+  return list([-100, 40], { first: 70, count: 30 }, top);
+}
+
+test('follow end scrolls to the new last row and asks for its window once', () => {
+  const { dom, dotNet } = nearEnd();
+  lib.diff({ ...dotNet }, [{ at: 100, remove: 0, insert: [64], followEnd: true }]);
+  assert.equal(dom.container.scrollTop, 3564);
+  assert.deepEqual(dotNet.asked, [{ method: 'RenderRange', first: 74, count: 27 }]);
+});
+
+test('one visible pixel of the last row follows a batch of appends', () => {
+  const { dom, dotNet } = nearEnd(3461);
+  lib.diff({ ...dotNet }, [
+    { at: 100, remove: 0, insert: [64], followEnd: true },
+    { at: 101, remove: 0, insert: [32], followEnd: true },
+  ]);
+  assert.equal(dom.container.scrollTop, 3596);
+  assert.equal(dotNet.asked.length, 1);
+});
+
+test('a shorter rendered window can clamp the scroll before the spacers catch up', async () => {
+  for (const movedAway of [false, true]) {
+    const { dom, dotNet } = nearEnd();
+    lib.diff({ ...dotNet }, [{ at: 100, remove: 0, insert: [36], followEnd: true }]);
+    assert.equal(dom.container.scrollTop, 3536);
+    // The incoming 36 px row replaced a 40 px row while the old spacers were still in place.
+    dom.container.scrollHeight = 4032;
+    dom.container.scrollTop = movedAway ? 2000 : 3532;
+    await dotNet.answer();
+    assert.equal(dom.container.scrollTop, movedAway ? 2000 : 3536);
+    assert.equal(dotNet.asked.length, 1);
+  }
+});
+
+test('follow end leaves the middle and an overscan-only last row alone', () => {
+  for (const top of [1800, 3460]) {
+    const { dom, dotNet } = nearEnd(top);
+    lib.diff({ ...dotNet }, [{ at: 100, remove: 0, insert: [64], followEnd: true }]);
+    assert.equal(dom.container.scrollTop, top);
+  }
+});
+
+test('default append, insertion elsewhere, removal and move to end do not follow', () => {
+  for (const changes of [
+    [{ at: 100, remove: 0, insert: [64] }],
+    [{ at: 10, remove: 0, insert: [64], followEnd: true }],
+    [{ at: 10, remove: 1, insert: [] }],
+    [{ at: 0, remove: 1, insert: [] }, { at: 99, remove: 0, insert: [40] }],
+  ]) {
+    const { dom, dotNet } = nearEnd(3480);
+    lib.diff({ ...dotNet }, changes);
+    assert.equal(dom.container.scrollTop, 3480);
+  }
+});
+
 test('nothing after dispose: a pending ask is dropped and an answer sends nothing', async () => {
   const { dom, dotNet } = list();
   scrollTo(dom, 2000);
