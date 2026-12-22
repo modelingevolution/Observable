@@ -30,27 +30,6 @@ internal static class HeightRuns
         return runs.Written();
     }
 
-    /// <summary>The rows an array stands for.</summary>
-    public static int CountOf(double[] numbers)
-    {
-        var rows = 0;
-        for (var i = 0; i < numbers.Length; i++)
-        {
-            if (numbers[i] < 0) rows -= (int)numbers[i++];
-            else rows++;
-        }
-        return rows;
-    }
-
-    /// <summary>One array after the other, as one.</summary>
-    public static double[] Joined(double[] first, double[] second)
-    {
-        var runs = new Runs();
-        runs.Add(first);
-        runs.Add(second);
-        return runs.Written();
-    }
-
     private static double HeightOf(object? item) => item is IVirtualItem known ? known.Height : 0d;
 
     private sealed class Runs
@@ -59,25 +38,16 @@ internal static class HeightRuns
         private double _height;
         private int _run;
 
-        public void Add(double height, int rows = 1)
+        public void Add(double height)
         {
             if (_run > 0 && height.Equals(_height))
             {
-                _run += rows;
+                _run++;
                 return;
             }
             End();
             _height = height;
-            _run = rows;
-        }
-
-        public void Add(double[] numbers)
-        {
-            for (var i = 0; i < numbers.Length; i++)
-            {
-                if (numbers[i] < 0) Add(numbers[i + 1], -(int)numbers[i++]);
-                else Add(numbers[i]);
-            }
+            _run = 1;
         }
 
         public double[] Written()

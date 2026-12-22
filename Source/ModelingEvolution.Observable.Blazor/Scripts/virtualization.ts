@@ -34,16 +34,6 @@ export function decodeRuns(numbers: number[]): Run[] {
   return runs;
 }
 
-/** The runs array of the runs. */
-export function encodeRuns(runs: Run[]): number[] {
-  const numbers: number[] = [];
-  for (const run of runs) {
-    if (run.count === 1) numbers.push(run.height);
-    else numbers.push(-run.count, run.height);
-  }
-  return numbers;
-}
-
 // Appends count rows of height, merged into the last run when its height is the same.
 function push(runs: Run[], count: number, height: number): void {
   if (count <= 0) return;

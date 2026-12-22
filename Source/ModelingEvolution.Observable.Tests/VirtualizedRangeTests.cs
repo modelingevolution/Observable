@@ -196,7 +196,7 @@ public class VirtualizedRangeTests
     }
 
     [Fact]
-    public async Task A_fold_of_many_rows_is_one_render_and_one_splice()
+    public async Task A_fold_of_many_rows_is_one_render_and_one_message()
     {
         using var ctx = Context(out var module);
         var rows = new ObservableCollection<Row>(Rows(1001));
@@ -214,7 +214,8 @@ public class VirtualizedRangeTests
         await Gesture(cut, () => { for (var i = 0; i < 500; i++) rows.Insert(100 + i, new Row($"b{i}", 48)); });
 
         many.Should().Be(one, "a gesture that takes many rows is drawn as often as one that takes one");
-        Diffs(module).Should().Equal("at 100 remove 1 insert []", "at 100 remove 499 insert []", "at 100 remove 0 insert [-500,48]");
+        Diffs(module).Should().Equal("at 100 remove 1 insert []", string.Join(" | ", Enumerable.Repeat("at 100 remove 1 insert []", 499)),
+            string.Join(" | ", Enumerable.Range(100, 500).Select(i => $"at {i} remove 0 insert [48]")));
     }
 
     [Fact]
@@ -227,6 +228,25 @@ public class VirtualizedRangeTests
         await Gesture(cut, () => rows[7] = rows[7] with { Height = 56 });
 
         Diffs(module).Should().Equal("at 7 remove 1 insert [56]");
+    }
+
+    /// <summary>A list emptied and filled again in one gesture: the heights are what the list holds at the end, each row counted once.</summary>
+    [Fact]
+    public async Task A_list_emptied_and_filled_again_leaves_the_script_with_the_new_rows_each_once()
+    {
+        using var ctx = Context(out var module);
+        var rows = new ObservableCollection<Row>(Rows(1001));
+        var cut = Render(ctx, rows);
+
+        await Gesture(cut, () =>
+        {
+            rows.Clear();
+            for (var i = 0; i < 3; i++) rows.Add(new Row($"n{i}", 56));
+        });
+        await Gesture(cut, () => rows.Add(new Row("n3", 48)));
+
+        Diffs(module).Should().Equal($"at 0 remove {int.MaxValue} insert [-3,56]", "at 3 remove 0 insert [48]");
+        Ids(cut).Should().Equal("n0", "n1", "n2", "n3");
     }
 
     [Fact]

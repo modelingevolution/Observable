@@ -1,5 +1,4 @@
 ﻿using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.ComponentModel;
 
@@ -13,6 +12,8 @@ namespace ModelingEvolution.Observable;
 /// A source item is identified by reference; a value-type source item by value equality.
 /// The view shows the source's order under a filter too: an item inserted, moved or replaced in the source stands at its own place among the
 /// visible items, and a source reset keeps the filter.
+/// A source notice is applied as it is said: one item's notice runs the filter for that item and says one change. Only a filter, a comparer and a
+/// source reset compare the whole list.
 /// </summary>
 /// <typeparam name="TDst">The destination (view-model) item type, must implement <see cref="IViewFor{TSrc}"/> and <see cref="IEquatable{TDst}"/>.</typeparam>
 /// <typeparam name="TSrc">The source item type.</typeparam>
@@ -34,12 +35,19 @@ public class ObservableCollectionView<TDst, TSrc> :
     private readonly Func<TSrc, TDst> _convertItem;
     private readonly IList<TSrc> _internal;
     private readonly ObservableCollection<TDst> _filtered;
-    private readonly ConcurrentDictionary<SourceKey, TDst> _kept = new();
 
-    // One writer at a time: the source says a change on its writer's thread, the filter and the comparer are set on another, and each brings
-    // the view to the source in several steps. It is the source's OWN gate, so the source stands still while it is walked (an item inserted ahead
-    // of the walk would be read twice). Readers take nothing.
-    private readonly object _writeGate;
+    // The source as its notices said it, each item with its row and whether the view shows it; and the one row of each source item.
+    private readonly List<Slot> _slots = [];
+    private readonly Dictionary<SourceKey, Kept> _kept = [];
+
+    // The view's own gate: one change at a time. Nobody is told anything while it is held: what a change says waits in _toSay, and is said, in the
+    // order the changes were made, by one thread at a time after the gate is left. Readers take nothing.
+    private readonly object _gate = new();
+    private readonly Queue<Notice> _toSay = new();
+    private bool _changing;
+    private bool _saying;
+    private bool _outOfStep;   // the visible rows are not what the slots say: the whole list is compared before a notice is applied
+
     private Predicate<TDst> _filter;
     private IComparer<TDst> _comparer;
     private static readonly Predicate<TDst> _trueFilter = (Predicate<TDst>)(x => true);
@@ -50,8 +58,11 @@ public class ObservableCollectionView<TDst, TSrc> :
         get => !(this._filter == ObservableCollectionView<TDst, TSrc>._trueFilter) ? this._filter : (Predicate<TDst>)null;
         set
         {
-            this._filter = value == null ? ObservableCollectionView<TDst, TSrc>._trueFilter : value;
-            this.Follow();
+            this.Change(() =>
+            {
+                this._filter = value == null ? ObservableCollectionView<TDst, TSrc>._trueFilter : value;
+                this.CompareAll();
+            });
         }
     }
 
@@ -61,8 +72,11 @@ public class ObservableCollectionView<TDst, TSrc> :
         get => this._comparer;
         set
         {
-            this._comparer = value;
-            this.Follow();
+            this.Change(() =>
+            {
+                this._comparer = value;
+                this.CompareAll();
+            });
         }
     }
 
@@ -111,55 +125,193 @@ public class ObservableCollectionView<TDst, TSrc> :
         public override int GetHashCode() => Item is null ? 0 : Identity.GetHashCode(Item);
     }
 
-    /// <summary>The item kept for <paramref name="src"/>; the converter runs only when none is kept yet.</summary>
-    private TDst Keep(TSrc src) => _kept.GetOrAdd(new SourceKey(src), _ => _convertItem(src));
+    /// <summary>The one row of a source item, and how many times the item stands in the source.</summary>
+    private sealed class Kept(TDst row)
+    {
+        public TDst Row { get; } = row;
+        public int Copies { get; set; }
+    }
+
+    private readonly record struct Slot(Kept Kept, bool Shown);
+
+    /// <summary>Something to say, and those who listened when it happened: one who starts to listen later has read the view with the change in it.</summary>
+    private readonly record struct Notice(NotifyCollectionChangedEventHandler? Collection, PropertyChangedEventHandler? Property, EventArgs Args);
 
     private static SourceKey KeyOf(TDst dst) => new(dst.Source);
 
-    /// <summary>
-    /// Brings the view to the items of the source AS IT IS NOW that pass the filter, in the source's order (the comparer's when one is set), in place:
-    /// the one path of every source change, filter change and comparer change. An item that stays is not touched; one item inserted, removed, moved
-    /// or replaced is one notice. It reads the source, not the notice that called it, so an item that is already shown is never added again, and
-    /// the last notice always leaves the view as the source is.
-    /// </summary>
-    private void Follow()
+    /// <summary>The row of a source item that comes; the converter runs only when the item does not stand in the source already.</summary>
+    private Kept Come(TSrc src)
     {
-        lock (_writeGate)
-        {
-            List<TDst> target = Visible(out int inSource);
-            if (_comparer != null) target = target.OrderBy(x => x, _comparer).ToList();
-            if (target.Count == 0)
-            {
-                if (_filtered.Count > 0) _filtered.Clear();
-            }
-            else SyncFiltered(target);
-            if (_kept.Count > inSource) ReleaseAllRemoved();
-        }
+        var key = new SourceKey(src);
+        if (!_kept.TryGetValue(key, out Kept? kept)) _kept.Add(key, kept = new Kept(_convertItem(src)));
+        kept.Copies++;
+        return kept;
     }
 
-    /// <summary>
-    /// Says <paramref name="item"/> again where it stands (a Replace of the item by itself): something a screen lays it out by changed, its height
-    /// for one. Nothing when the view does not show it.
-    /// </summary>
-    public void Refresh(TDst item)
+    private void Go(Kept kept)
     {
-        lock (_writeGate)
+        if (--kept.Copies == 0) _kept.Remove(KeyOf(kept.Row));
+    }
+
+    // One change of the view: made under the gate, said after it. A change the filter or the converter makes in the middle of one is part of it.
+    private void Change(Action change)
+    {
+        lock (_gate)
         {
-            for (int i = 0; i < _filtered.Count; i++)
+            if (_changing)
             {
-                if (!KeyOf(_filtered[i]).Equals(KeyOf(item))) continue;
-                _filtered[i] = item;
+                change();
                 return;
             }
+            _changing = true;
+            try
+            {
+                change();
+            }
+            finally
+            {
+                _changing = false;
+            }
+        }
+        Say();
+    }
+
+    // Says what waits, in order. A thread that finds another one saying leaves its own to it; so does a listener that changes the view.
+    private void Say()
+    {
+        while (true)
+        {
+            Notice next;
+            lock (_gate)
+            {
+                if (_saying || _toSay.Count == 0) return;
+                next = _toSay.Dequeue();
+                _saying = true;
+            }
+            try
+            {
+                if (next.Args is NotifyCollectionChangedEventArgs change) next.Collection?.Invoke(this, change);
+                else next.Property?.Invoke(this, (PropertyChangedEventArgs)next.Args);
+            }
+            finally
+            {
+                lock (_gate) _saying = false;
+            }
         }
     }
 
-    /// <summary>The kept items of the source that pass the filter, by an index walk; a source a writer shrinks meanwhile ends the walk
-    /// (its notice follows).</summary>
-    private List<TDst> Visible(out int inSource)
+    private void OnSourceChanged(object? sender, NotifyCollectionChangedEventArgs e) => Change(() =>
     {
-        var visible = new List<TDst>(_internal.Count);
-        var present = new HashSet<SourceKey>(_internal.Count);
+        if (_outOfStep) CompareAll();
+        if (Apply(e)) return;
+        ReadSource();
+        CompareAll();
+    });
+
+    // The notice itself, item by item; false when it does not say what and where (a reset).
+    private bool Apply(NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add when e.NewStartingIndex >= 0:
+                for (int i = 0; i < e.NewItems!.Count; i++) Added(e.NewStartingIndex + i, (TSrc)e.NewItems[i]!);
+                return true;
+            case NotifyCollectionChangedAction.Remove when e.OldStartingIndex >= 0:
+                for (int i = 0; i < e.OldItems!.Count; i++) Removed(e.OldStartingIndex);
+                return true;
+            case NotifyCollectionChangedAction.Replace when e.NewStartingIndex >= 0 && e.NewItems!.Count == e.OldItems!.Count:
+                for (int i = 0; i < e.NewItems.Count; i++) Replaced(e.NewStartingIndex + i, (TSrc)e.NewItems[i]!);
+                return true;
+            case NotifyCollectionChangedAction.Move when e.NewItems!.Count == 1:
+                Moved(e.OldStartingIndex, e.NewStartingIndex);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void Added(int at, TSrc src)
+    {
+        Kept kept = Come(src);
+        _slots.Insert(at, new Slot(kept, false));
+        if (!_filter(kept.Row)) return;
+        _slots[at] = new Slot(kept, true);
+        _filtered.Insert(PlaceOf(at), kept.Row);
+    }
+
+    private void Removed(int at)
+    {
+        Slot slot = _slots[at];
+        if (slot.Shown) _filtered.RemoveAt(ShownAt(at));
+        _slots.RemoveAt(at);
+        Go(slot.Kept);
+    }
+
+    // An item replaced by itself says it changed inside: its row is said again.
+    private void Replaced(int at, TSrc src)
+    {
+        Slot was = _slots[at];
+        int stood = was.Shown ? ShownAt(at) : -1;
+        Kept kept = Come(src);
+        Go(was.Kept);
+        var now = new Slot(kept, _filter(kept.Row));
+        _slots[at] = now;
+        if (!now.Shown)
+        {
+            if (was.Shown) _filtered.RemoveAt(stood);
+            return;
+        }
+        int place = PlaceOf(at);
+        if (!was.Shown)
+        {
+            _filtered.Insert(place, kept.Row);
+            return;
+        }
+        _filtered[stood] = kept.Row;
+        if (place != stood) _filtered.Move(stood, place);
+    }
+
+    private void Moved(int from, int to)
+    {
+        Slot slot = _slots[from];
+        int stood = slot.Shown ? ShownAt(from) : -1;
+        _slots.RemoveAt(from);
+        _slots.Insert(to, slot);
+        if (!slot.Shown) return;
+        int place = PlaceOf(to);
+        if (place != stood) _filtered.Move(stood, place);
+    }
+
+    // The place among the visible rows that belongs to the row of the slot: as many as stand before it. A count over the slots, nothing built:
+    // up to the slot in the source's order; over all of them with a comparer, where equal rows stand in the source's order.
+    private int PlaceOf(int at)
+    {
+        int place = 0;
+        for (int i = 0; i < (_comparer is null ? at : _slots.Count); i++)
+        {
+            if (i == at || !_slots[i].Shown) continue;
+            int order = _comparer?.Compare(_slots[i].Kept.Row, _slots[at].Kept.Row) ?? -1;
+            if (order < 0 || (order == 0 && i < at)) place++;
+        }
+        return place;
+    }
+
+    // Where the row of the slot stands now. Under a comparer it is looked for: what it is sorted by may have changed since.
+    private int ShownAt(int at)
+    {
+        if (_comparer is null) return PlaceOf(at);
+        SourceKey key = KeyOf(_slots[at].Kept.Row);
+        int place = 0;
+        while (!KeyOf(_filtered[place]).Equals(key)) place++;
+        return place;
+    }
+
+    // A reset: the source is read again, by an index walk; one a writer shrinks meanwhile ends the walk (its notice follows). A row whose item is
+    // still there is kept.
+    private void ReadSource()
+    {
+        List<Slot> before = [.. _slots];
+        _slots.Clear();
         for (int i = 0; i < _internal.Count; i++)
         {
             TSrc src;
@@ -168,30 +320,43 @@ public class ObservableCollectionView<TDst, TSrc> :
                 src = _internal[i];
             }
             catch (ArgumentOutOfRangeException) { break; }
-            present.Add(new SourceKey(src));
-            TDst dst = Keep(src);
-            if (_filter(dst)) visible.Add(dst);
+            _slots.Add(new Slot(Come(src), false));
         }
-        inSource = present.Count;
-        return visible;
+        for (int i = 0; i < before.Count; i++) Go(before[i].Kept);
     }
 
-    /// <summary>Drops every kept item whose source item is no longer in the source.</summary>
-    private void ReleaseAllRemoved()
+    // The whole list in question: the filter is asked for every row, and the view is brought to the rows that pass, in the source's order (the
+    // comparer's when one is set), in place: a row that stays is not touched; one that comes, goes or moves is one notice.
+    private void CompareAll()
     {
-        var present = new HashSet<SourceKey>(_internal.Count);
-        for (int i = 0; i < _internal.Count; i++)
+        _outOfStep = true;   // until it is through
+        var target = new List<TDst>(_slots.Count);
+        for (int i = 0; i < _slots.Count; i++)
         {
-            try
-            {
-                present.Add(new SourceKey(_internal[i]));
-            }
-            catch (ArgumentOutOfRangeException) { break; }
+            Slot slot = _slots[i] with { Shown = _filter(_slots[i].Kept.Row) };
+            _slots[i] = slot;
+            if (slot.Shown) target.Add(slot.Kept.Row);
         }
-        foreach (SourceKey key in _kept.Keys)
-            if (!present.Contains(key))
-                _kept.TryRemove(key, out _);
+        if (_comparer != null) target = target.OrderBy(x => x, _comparer).ToList();
+        if (target.Count > 0) SyncFiltered(target);
+        else if (_filtered.Count > 0) _filtered.Clear();
+        _outOfStep = false;
     }
+
+    /// <summary>
+    /// Says <paramref name="item"/> again where it stands (a Replace of the item by itself): something a screen lays it out by changed, its height
+    /// for one. Nothing when the view does not show it.
+    /// </summary>
+    public void Refresh(TDst item) => Change(() =>
+    {
+        SourceKey key = KeyOf(item);
+        for (int i = 0; i < _filtered.Count; i++)
+        {
+            if (!KeyOf(_filtered[i]).Equals(key)) continue;
+            _filtered[i] = item;
+            return;
+        }
+    });
 
     private void SyncFiltered(List<TDst> target)
     {
@@ -242,31 +407,29 @@ public class ObservableCollectionView<TDst, TSrc> :
         _filtered = new ObservableCollection<TDst>();
         if (src is not INotifyCollectionChanged collectionChanged)
             throw new ArgumentException("src must implement INotifyCollectionChanged");
-        _writeGate = (src as ICollection)?.SyncRoot ?? new object();
-        lock (_writeGate)
+        // Reading the source and listening to it are one step for a source that says its changes under its own gate.
+        lock ((src as ICollection)?.SyncRoot ?? _gate)
         {
-            _filtered.AddRange(_internal.Select(Keep));
-            collectionChanged.CollectionChanged += OnSrcCollectionChangesOnCollectionChanged;
+            ReadSource();
+            CompareAll();
+            collectionChanged.CollectionChanged += OnSourceChanged;
         }
-        _filtered.CollectionChanged += (_, e) => ViewCollectionChanged(e);
-        ((INotifyPropertyChanged)_filtered).PropertyChanged += (_, e) => ViewPropertyChanged(e);
+        _filtered.CollectionChanged += (_, e) =>
+        {
+            if (CollectionChanged is { } listeners) _toSay.Enqueue(new Notice(listeners, null, e));
+        };
+        ((INotifyPropertyChanged)_filtered).PropertyChanged += (_, e) =>
+        {
+            if (PropertyChanged is { } listeners) _toSay.Enqueue(new Notice(null, listeners, e));
+        };
     }
 
-    private void OnSrcCollectionChangesOnCollectionChanged(object? s, NotifyCollectionChangedEventArgs e)
+    // The view changed by its own members: what the source says next brings it back.
+    private void Edit(Action edit) => Change(() =>
     {
-        Follow();
-        // An item replaced by itself: the source says it changed inside, and the view passes that on.
-        if (e.Action != NotifyCollectionChangedAction.Replace) return;
-        for (int i = 0; i < e.NewItems!.Count; i++)
-        {
-            var now = new SourceKey((TSrc)e.NewItems[i]!);
-            if (now.Equals(new SourceKey((TSrc)e.OldItems![i]!)) && _kept.TryGetValue(now, out TDst? dst)) Refresh(dst);
-        }
-    }
-
-    private void ViewPropertyChanged(PropertyChangedEventArgs propertyChangedEventArgs) => PropertyChanged?.Invoke(this, propertyChangedEventArgs);
-
-    private void ViewCollectionChanged(NotifyCollectionChangedEventArgs args) => CollectionChanged?.Invoke(this, args);
+        _outOfStep = true;
+        edit();
+    });
 
     /// <summary>Gets a value indicating whether a filter is currently active.</summary>
     public bool IsFiltered => Filter != null;
@@ -279,13 +442,19 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Gets a value indicating whether access to the collection is synchronized.</summary>
     public bool IsSynchronized => ((ICollection)this._filtered).IsSynchronized;
 
-    /// <summary>Gets an object that can be used to synchronize access to the collection.</summary>
-    public object SyncRoot => ((ICollection)this._filtered).SyncRoot;
+    /// <summary>The gate the view changes under. Who reads the view and starts to listen while holding it is told of every later change and of none
+    /// that is in what it read.</summary>
+    public object SyncRoot => this._gate;
 
     /// <summary>Adds an item to the collection.</summary>
     /// <param name="value">The item to add.</param>
     /// <returns>The index at which the item was added.</returns>
-    public int Add(object value) => ((IList)this._filtered).Add(value);
+    public int Add(object value)
+    {
+        int at = -1;
+        this.Edit(() => at = ((IList)this._filtered).Add(value));
+        return at;
+    }
 
     /// <summary>Determines whether the collection contains the specified value.</summary>
     /// <param name="value">The value to locate.</param>
@@ -300,11 +469,11 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Inserts an item at the specified index.</summary>
     /// <param name="index">The zero-based index at which to insert.</param>
     /// <param name="value">The item to insert.</param>
-    public void Insert(int index, object value) => ((IList)this._filtered).Insert(index, value);
+    public void Insert(int index, object value) => this.Edit(() => ((IList)this._filtered).Insert(index, value));
 
     /// <summary>Removes the first occurrence of the specified value.</summary>
     /// <param name="value">The value to remove.</param>
-    public void Remove(object value) => ((IList)this._filtered).Remove(value);
+    public void Remove(object value) => this.Edit(() => ((IList)this._filtered).Remove(value));
 
     /// <summary>Gets a value indicating whether the collection has a fixed size.</summary>
     public bool IsFixedSize => ((IList)this._filtered).IsFixedSize;
@@ -319,10 +488,10 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     /// <summary>Adds an item to the view.</summary>
     /// <param name="item">The item to add.</param>
-    public void Add(TDst item) => this._filtered.Add(item);
+    public void Add(TDst item) => this.Edit(() => this._filtered.Add(item));
 
     /// <summary>Removes all items from the view.</summary>
-    public void Clear() => this._filtered.Clear();
+    public void Clear() => this.Edit(this._filtered.Clear);
 
     /// <summary>Determines whether the view contains the specified item.</summary>
     /// <param name="item">The item to locate.</param>
@@ -350,16 +519,21 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Inserts an item at the specified index.</summary>
     /// <param name="index">The zero-based index at which to insert.</param>
     /// <param name="item">The item to insert.</param>
-    public void Insert(int index, TDst item) => this._filtered.Insert(index, item);
+    public void Insert(int index, TDst item) => this.Edit(() => this._filtered.Insert(index, item));
 
     /// <summary>Removes the first occurrence of the specified item.</summary>
     /// <param name="item">The item to remove.</param>
     /// <returns><c>true</c> if the item was removed; otherwise, <c>false</c>.</returns>
-    public bool Remove(TDst item) => this._filtered.Remove(item);
+    public bool Remove(TDst item)
+    {
+        bool removed = false;
+        this.Edit(() => removed = this._filtered.Remove(item));
+        return removed;
+    }
 
     /// <summary>Removes the item at the specified index.</summary>
     /// <param name="index">The zero-based index of the item to remove.</param>
-    public void RemoveAt(int index) => this._filtered.RemoveAt(index);
+    public void RemoveAt(int index) => this.Edit(() => this._filtered.RemoveAt(index));
 
     /// <summary>Gets the number of elements in the view.</summary>
     public int Count => this._filtered.Count;
@@ -370,7 +544,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     public TDst this[int index]
     {
         get => this._filtered[index];
-        set => this._filtered[index] = value;
+        set => this.Edit(() => this._filtered[index] = value);
     }
 
     /// <summary>Occurs when a property value changes.</summary>
@@ -379,7 +553,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Moves an item from one index to another.</summary>
     /// <param name="oldIndex">The zero-based index of the item to move.</param>
     /// <param name="newIndex">The zero-based destination index.</param>
-    public void Move(int oldIndex, int newIndex) => this._filtered.Move(oldIndex, newIndex);
+    public void Move(int oldIndex, int newIndex) => this.Edit(() => this._filtered.Move(oldIndex, newIndex));
 
     /// <summary>Occurs when the collection changes.</summary>
     public event NotifyCollectionChangedEventHandler CollectionChanged;
@@ -389,7 +563,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Unsubscribes from source collection change notifications and drops the kept items.</summary>
     public void Dispose()
     {
-        ((INotifyCollectionChanged)_internal).CollectionChanged -= OnSrcCollectionChangesOnCollectionChanged;
-        _kept.Clear();
+        ((INotifyCollectionChanged)_internal).CollectionChanged -= OnSourceChanged;
+        lock (_gate) _kept.Clear();
     }
 }

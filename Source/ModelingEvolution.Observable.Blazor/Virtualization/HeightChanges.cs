@@ -5,29 +5,41 @@ namespace ModelingEvolution.Observable.Blazor.Virtualization;
 internal readonly record struct HeightSplice(int At, int Remove, double[] Insert);
 
 /// <summary>
-/// The changes the items said and the browser was not told yet. Written on the thread that changes the items, taken by the list after a render.
-/// A gesture that takes or brings many rows says one notice per row (a fold, a filter): notices that continue the last one are joined to it.
+/// The changes the items said and the browser was not told yet. Written on the thread that says a change of the items, taken by the list after a render.
+/// A change counts only when it is said to the list's LAST start on its items: that start read the heights with everything said before it in them.
+/// Its lock covers the list of changes alone: a change lost or counted twice would leave the browser's heights wrong for good.
 /// </summary>
 internal sealed class HeightChanges
 {
     private readonly List<HeightSplice> _said = [];
+    private object? _start;
 
-    public void Splice(int at, int remove, double[] insert)
+    /// <summary>The list starts on its items: what was said to an earlier start is nothing now.</summary>
+    public void Start(object start)
     {
         lock (_said)
         {
-            if (_said.Count > 0 && Joined(_said[^1], new HeightSplice(at, remove, insert)) is { } joined) _said[^1] = joined;
-            else _said.Add(new HeightSplice(at, remove, insert));
+            _start = start;
+            _said.Clear();
         }
     }
 
-    /// <summary>Another list: every row the browser holds goes, these come.</summary>
-    public void Reset(double[] heights)
+    /// <summary>The list starts on other items, or on the same after a reset: every row the browser holds goes, these come.</summary>
+    public void Start(object start, double[] heights)
     {
         lock (_said)
         {
+            _start = start;
             _said.Clear();
             _said.Add(new HeightSplice(0, int.MaxValue, heights));
+        }
+    }
+
+    public void Splice(object start, int at, int remove, double[] insert)
+    {
+        lock (_said)
+        {
+            if (ReferenceEquals(start, _start)) _said.Add(new HeightSplice(at, remove, insert));
         }
     }
 
@@ -39,15 +51,5 @@ internal sealed class HeightChanges
             _said.Clear();
             return taken;
         }
-    }
-
-    // The next change as part of the last one, when it goes on where that one ended; else null.
-    private static HeightSplice? Joined(HeightSplice last, HeightSplice next)
-    {
-        if (next.Remove == 0 && next.At == last.At + HeightRuns.CountOf(last.Insert))
-            return last with { Insert = HeightRuns.Joined(last.Insert, next.Insert) };
-        if (last.Insert.Length > 0 || next.Insert.Length > 0 || last.Remove == int.MaxValue) return null;
-        if (next.At == last.At) return last with { Remove = last.Remove + next.Remove };
-        return next.At + next.Remove == last.At ? new HeightSplice(next.At, last.Remove + next.Remove, []) : null;
     }
 }

@@ -137,12 +137,96 @@ public class ObservableCollectionViewUnderAFilterTests
     }
 
     [Fact]
+    public void One_step_added_to_a_thousand_asks_the_filter_once()
+    {
+        var program = new ObservableCollection<Step>(Enumerable.Range(0, 1000).Select(i => new Step($"s{i}")));
+        var asked = 0;
+        using var rows = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program) { Filter = _ => ++asked > 0 };
+        asked = 0;
+
+        program.Insert(500, new Step("new"));
+
+        asked.Should().Be(1, "only the new step is in question");
+        rows[500].Source.Name.Should().Be("new");
+    }
+
+    [Fact]
+    public void A_step_added_to_a_sorted_list_stands_after_its_equals_before_it_in_the_program()
+    {
+        _rows.SortBy(r => r.Source.Name[0]);
+
+        _program.Insert(4, new Step("c2"));
+        _program.Insert(0, new Step("c0"));
+
+        Shown().Should().Be("a c0 c c2 d e");
+    }
+
+    [Fact]
+    public void A_screen_that_folds_while_it_is_told_of_a_change_is_told_of_the_fold_after_it()
+    {
+        ((INotifyCollectionChanged)_rows).CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Add) _rows.Filter = r => r.Source.Name is not "c" and not "b";
+        };
+
+        _program.Add(new Step("f"));
+
+        Shown().Should().Be("a d e f");
+        _said.Should().Equal("Add 4", "Remove 1");
+    }
+
+    /// <summary>A screen may take its time over a change; no other thread waits for it, and it is told of theirs afterwards.</summary>
+    [Fact]
+    public async Task While_a_screen_is_told_of_a_fold_another_thread_can_add_a_step()
+    {
+        using var told = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        ((INotifyCollectionChanged)_rows).CollectionChanged += (_, e) =>
+        {
+            if (e.Action != NotifyCollectionChangedAction.Remove) return;
+            told.Set();
+            go.Wait(TimeSpan.FromSeconds(20));
+        };
+        var folding = Task.Run(() => _rows.Filter = r => r.Source.Name is not "c" and not "b");
+        told.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+
+        var adding = Task.Run(() => _program.Add(new Step("f")));
+        var added = await Task.WhenAny(adding, Task.Delay(TimeSpan.FromSeconds(10))) == adding;
+        go.Set();
+        await Task.WhenAll(folding, adding);
+
+        added.Should().BeTrue("the screen is told with no lock of the list held");
+        Shown().Should().Be("a d e f");
+        _said.Should().Equal("Remove 1", "Add 3");
+    }
+
+    [Fact]
+    public void A_screen_that_starts_to_listen_while_a_change_is_being_told_is_not_told_of_what_it_read()
+    {
+        var late = new List<string>();
+        NotifyCollectionChangedEventHandler? first = null;
+        first = (_, _) =>
+        {
+            ((INotifyCollectionChanged)_rows).CollectionChanged -= first;
+            _program.Add(new Step("g"));   // waits its turn: "f" is being told
+            ((INotifyCollectionChanged)_rows).CollectionChanged += (_, e) => late.Add($"{e.Action} {e.NewStartingIndex}");
+        };
+        ((INotifyCollectionChanged)_rows).CollectionChanged += first;
+
+        _program.Add(new Step("f"));
+        _program.Add(new Step("h"));
+
+        late.Should().Equal("Add 6");
+    }
+
+    [Fact]
     public async Task While_one_thread_edits_and_another_folds_no_row_is_ever_shown_twice_and_the_end_is_right()
     {
         var twice = 0;
         ((INotifyCollectionChanged)_rows).CollectionChanged += (_, _) =>
         {
-            if (_rows.Distinct().Count() != _rows.Count) Interlocked.Increment(ref twice);
+            var shown = _rows.ToList();   // read once: the other thread goes on meanwhile
+            if (shown.Distinct().Count() != shown.Count) Interlocked.Increment(ref twice);
         };
         var fold = _program[1];
         var editing = Task.Run(() =>

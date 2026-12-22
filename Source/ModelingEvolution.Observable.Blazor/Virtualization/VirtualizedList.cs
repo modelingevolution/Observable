@@ -9,7 +9,9 @@
 //    (RenderRange); this list renders that range of the items AS THEY ARE when the ask is served and answers the range it rendered;
 //  - a change of the items reaches the browser as the collection's OWN notice: its action, index and count are the splice (HeightChanges);
 //  - every walk over the items is an index for (no enumerator that a writer on another thread could invalidate); a read that such a writer
-//    made stale (the index past the end) STOPS QUIETLY: the writer's change brings the next render; no lock, no copy, no counter, no retry.
+//    made stale (the index past the end) STOPS QUIETLY: the writer's change brings the next render; no copy, no counter, no retry;
+//  - no lock around a render. Two short ones for the heights: the items' own gate while the list starts on them (OnItems), and the list of
+//    changes not sent yet (HeightChanges).
 
 using System.Collections;
 using System.Collections.Specialized;
@@ -46,9 +48,13 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     // The items whose changes are followed, the heights the browser starts from, and the changes said since, sent after the next render.
     private IReadOnlyList<TItem>? _followed;
 
+    private OnItems? _items;
+
     private double[] _heights = [];
 
     private readonly HeightChanges _changes = new();
+
+    private int _startAgain;   // the items were reset: their heights are read again before the next send
 
     private int _sendAsked;   // a send of the changes is asked and has not begun
 
@@ -107,49 +113,64 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         if (!ReferenceEquals(Items, _followed)) Follow(Items);
     }
 
-    // Subscribing and reading the heights are ONE step, inside the gate the collection says its notices in: a change is either in the heights
-    // read or in a notice after them, never in both and never in neither.
+    // Reading the heights and listening are ONE step, inside the gate the collection changes under: a change is either in the heights read or in
+    // a notice after them, never in both and never in neither. A notice said late, to an earlier start, is not counted.
     private void Follow(IReadOnlyList<TItem>? items)
     {
-        if (_followed is INotifyCollectionChanged previous) previous.CollectionChanged -= OnItemsChanged;
-        var again = _followed is not null;
+        if (_items is { } last && last.Collection is { } previous) previous.CollectionChanged -= last.OnChanged;
+        var again = _items is not null;
+        var start = new OnItems(this, items as INotifyCollectionChanged);
+        _items = start;
         _followed = items;
-        if (items is not INotifyCollectionChanged collection) Start();
+        if (start.Collection is not { } collection) Start();
         else
             lock ((items as ICollection)?.SyncRoot ?? collection)
             {
                 Start();
-                collection.CollectionChanged += OnItemsChanged;
+                collection.CollectionChanged += start.OnChanged;
             }
 
         void Start()
         {
-            if (again) _changes.Reset(HeightRuns.Of(items));
-            else _heights = HeightRuns.Of(items);
+            if (again) _changes.Start(start, HeightRuns.Of(items));
+            else
+            {
+                _heights = HeightRuns.Of(items);
+                _changes.Start(start);
+            }
         }
     }
 
-    // Said on the writer's thread, in the collection's order. The component that shows the items renders for it, and that render sends it; the
-    // render may have come before this notice was noted here (it hears the collection first), so a send is asked too.
-    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    // One start of the list on its items: the listener of that start.
+    private sealed class OnItems(VirtualizedList<TItem> list, INotifyCollectionChanged? collection)
+    {
+        public INotifyCollectionChanged? Collection => collection;
+
+        public void OnChanged(object? sender, NotifyCollectionChangedEventArgs e) => list.OnItemsChanged(this, e);
+    }
+
+    // Said on the thread that says the collection's changes, in their order. The component that shows the items renders for it, and that render sends
+    // it; the render may have come before this notice was noted here (it hears the collection first), so a send is asked too.
+    private void OnItemsChanged(OnItems start, NotifyCollectionChangedEventArgs e)
     {
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                _changes.Splice(e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!));
+                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!));
                 break;
             case NotifyCollectionChangedAction.Remove:
-                _changes.Splice(e.OldStartingIndex, e.OldItems!.Count, []);
+                _changes.Splice(start, e.OldStartingIndex, e.OldItems!.Count, []);
                 break;
             case NotifyCollectionChangedAction.Replace:
-                _changes.Splice(e.OldStartingIndex, e.OldItems!.Count, HeightRuns.Of(e.NewItems!));
+                _changes.Splice(start, e.OldStartingIndex, e.OldItems!.Count, HeightRuns.Of(e.NewItems!));
                 break;
             case NotifyCollectionChangedAction.Move:
-                _changes.Splice(e.OldStartingIndex, e.OldItems!.Count, []);
-                _changes.Splice(e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!));
+                _changes.Splice(start, e.OldStartingIndex, e.OldItems!.Count, []);
+                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!));
                 break;
             default:
-                _changes.Reset(HeightRuns.Of(Items));
+                // The items as they are now may hold changes whose notices are still to come: the next send starts on them anew.
+                if (ReferenceEquals(start, _items)) Volatile.Write(ref _startAgain, 1);
                 break;
         }
         if (Interlocked.Exchange(ref _sendAsked, 1) == 1) return;
@@ -177,7 +198,9 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     // What the items said since the last send, in one call. Before the script is there nothing is taken: it stays for the send after the init.
     private async Task SendChangesAsync()
     {
-        if (_jsInterop is not { } interop || _disposed || _changes.Take() is not { Length: > 0 } splices) return;
+        if (_jsInterop is not { } interop || _disposed) return;
+        if (Interlocked.Exchange(ref _startAgain, 0) == 1) Follow(_followed);
+        if (_changes.Take() is not { Length: > 0 } splices) return;
         try
         {
             await interop.DiffAsync(splices);
@@ -248,7 +271,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     {
         // A dispose completes whatever waits (its caller must neither wait forever nor see an exception); it scrolls nothing.
         _disposed = true;
-        if (_followed is INotifyCollectionChanged collection) collection.CollectionChanged -= OnItemsChanged;
+        if (_items is { Collection: { } collection } start) collection.CollectionChanged -= start.OnChanged;
         _scrolling?.TrySetResult();
         if (_jsInterop != null)
         {
