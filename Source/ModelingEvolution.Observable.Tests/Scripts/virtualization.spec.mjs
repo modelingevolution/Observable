@@ -4,6 +4,13 @@ const row = id => ({ id, height: [32, 40, 48][id % 3] + (id > 1000 ? 4 : 0) });
 const source = (first = 1) => Array.from({ length: 1000 }, (_, i) => row(first + i));
 const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
 
+async function enableFollowEnd(page) {
+  const toggle = page.getByRole('switch', { name: 'Follow end' });
+  await expect(toggle).not.toBeChecked();
+  await page.getByText('Follow end', { exact: true }).click();
+  await expect(toggle).toBeChecked();
+}
+
 async function open(page, navigate, late = false) {
   // The sample also works offline with system fonts.
   await page.route('https://fonts.googleapis.com/**', route => route.abort());
@@ -102,7 +109,7 @@ for (const navigate of [false, true]) {
       await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height + row(1001).height);
       expect(await list.evaluate(el => el.scrollTop)).toBe(end);
 
-      await page.getByText('Follow end', { exact: true }).click();
+      await enableFollowEnd(page);
       await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await expect(list.locator('[data-id="1001"]')).toBeInViewport();
       await click(page, 'Add at end');
@@ -113,8 +120,8 @@ for (const navigate of [false, true]) {
 
     test('follow end preserves the reading position in the middle', async ({ page }) => {
       const list = await open(page, navigate);
-      await page.getByText('Follow end', { exact: true }).click();
       await checkList(list, source());
+      await enableFollowEnd(page);
       const height = await list.evaluate(el => el.scrollHeight);
       await list.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
       await expect(list.locator('[data-id="502"]')).toBeInViewport();
@@ -122,6 +129,20 @@ for (const navigate of [false, true]) {
       await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height + row(1001).height);
       expect(await list.evaluate(el => el.scrollTop)).toBe(height / 2);
       await expect(list.locator('[data-id="502"]')).toBeInViewport();
+    });
+
+    test('a last row rendered only for overscan does not follow', async ({ page }) => {
+      const list = await open(page, navigate);
+      await checkList(list, source());
+      await enableFollowEnd(page);
+      const top = await list.evaluate((el, distance) => el.scrollTop -= distance, row(1000).height + 1);
+      const last = list.locator('[data-id="1000"]');
+      await expect(last).toBeAttached();
+      await expect(last).not.toBeInViewport();
+      const height = await list.evaluate(el => el.scrollHeight);
+      await click(page, 'Add at end');
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height + row(1001).height);
+      expect(await list.evaluate(el => el.scrollTop)).toBe(top);
     });
 
     test('another source and a subsequent edit', async ({ page }) => {
