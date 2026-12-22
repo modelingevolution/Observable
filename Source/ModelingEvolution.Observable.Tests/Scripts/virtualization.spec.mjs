@@ -31,8 +31,9 @@ async function checkList(list, rows) {
   const viewport = await list.evaluate(el => el.clientHeight);
 
   for (const top of [0, offsets[Math.floor(rows.length / 2)], total - viewport]) {
-    await list.evaluate((el, y) => { el.scrollTop = y; }, top);
     await expect(async () => {
+      // The browser can clamp scrollTop while a shorter window replaces the previous rows.
+      await list.evaluate((el, y) => { el.scrollTop = y; }, top);
       const actual = await list.evaluate(el => ({
         top: el.scrollTop,
         before: el.firstElementChild.offsetHeight,
