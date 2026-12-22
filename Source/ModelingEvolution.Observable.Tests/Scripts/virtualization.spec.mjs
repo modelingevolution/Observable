@@ -107,6 +107,7 @@ for (const navigate of [false, true]) {
       await expect(list.locator('[data-id="1001"]')).toBeInViewport();
       await click(page, 'Add at end');
       await expect(list.locator('[data-id="1002"]')).toBeInViewport();
+      await expect(list.locator(':scope > :last-child')).toHaveCSS('height', '0px');
       expect(await list.evaluate(el => el.scrollTop + el.clientHeight)).toBe(height + row(1001).height + row(1002).height);
     });
 

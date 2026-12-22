@@ -232,6 +232,20 @@ test('one visible pixel of the last row follows a batch of appends', () => {
   assert.equal(dotNet.asked.length, 1);
 });
 
+test('a shorter rendered window can clamp the scroll before the spacers catch up', async () => {
+  for (const movedAway of [false, true]) {
+    const { dom, dotNet } = nearEnd();
+    lib.diff({ ...dotNet }, [{ at: 100, remove: 0, insert: [36], followEnd: true }]);
+    assert.equal(dom.container.scrollTop, 3536);
+    // The incoming 36 px row replaced a 40 px row while the old spacers were still in place.
+    dom.container.scrollHeight = 4032;
+    dom.container.scrollTop = movedAway ? 2000 : 3532;
+    await dotNet.answer();
+    assert.equal(dom.container.scrollTop, movedAway ? 2000 : 3536);
+    assert.equal(dotNet.asked.length, 1);
+  }
+});
+
 test('follow end leaves the middle and an overscan-only last row alone', () => {
   for (const top of [1800, 3460]) {
     const { dom, dotNet } = nearEnd(top);
