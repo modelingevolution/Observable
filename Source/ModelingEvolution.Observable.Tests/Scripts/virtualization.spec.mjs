@@ -104,9 +104,10 @@ for (const navigate of [false, true]) {
 
       await page.getByText('Follow end', { exact: true }).click();
       await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await expect(list.locator('[data-id="1001"]')).toBeInViewport({ ratio: 1 });
+      await expect(list.locator('[data-id="1001"]')).toBeInViewport();
       await click(page, 'Add at end');
-      await expect(list.locator('[data-id="1002"]')).toBeInViewport({ ratio: 1 });
+      await expect(list.locator('[data-id="1002"]')).toBeInViewport();
+      expect(await list.evaluate(el => el.scrollTop + el.clientHeight)).toBe(height + row(1001).height + row(1002).height);
     });
 
     test('follow end preserves the reading position in the middle', async ({ page }) => {
