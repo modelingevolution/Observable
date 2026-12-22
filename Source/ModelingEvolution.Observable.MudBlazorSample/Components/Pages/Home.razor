@@ -5,11 +5,13 @@
 <MudPopoverProvider />
 
 <MudContainer Class="pa-4">
-    <MudStack Row="true" Class="mb-4" data-interactive="@RendererInfo.IsInteractive.ToString()">
-        <MudLink Href="/virtualized">Virtualized list</MudLink>
-        <MudLink Href="/virtualized/late">Load after first render</MudLink>
-    </MudStack>
-    <MudText Typo="Typo.h5">MudTable over a live ObservableCollection</MudText>
+    <nav aria-label="Virtualized list examples" class="mb-6" data-interactive="@RendererInfo.IsInteractive.ToString()">
+        <h1>
+            <MudLink Typo="Typo.h4" Underline="Underline.Always" Href="/virtualized">Virtualized list with 1,000 rows of different heights</MudLink>
+        </h1>
+        <MudLink Href="/virtualized/late">Virtualized list that loads rows after the page opens</MudLink>
+    </nav>
+    <MudText Typo="Typo.h5">Live paged table</MudText>
     <MudText Typo="Typo.body2" Class="mb-2">
         Fold thread mutates the collection every 50 ms (add / insert-at-0 / remove / in-place Hits++). The table is
         never handed a new collection and the page never calls StateHasChanged.

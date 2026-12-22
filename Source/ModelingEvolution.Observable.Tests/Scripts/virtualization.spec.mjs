@@ -12,7 +12,11 @@ async function open(page, navigate, late = false) {
     await page.goto('/');
     await page.locator('[data-interactive="True" i]').waitFor();
     const document = await page.evaluateHandle(() => window.document);
-    await page.locator(`a[href="${path}"]`).click();
+    const navigation = page.getByRole('navigation', { name: 'Virtualized list examples' });
+    const link = late
+      ? navigation.getByRole('link', { name: /virtualized list that loads/i })
+      : navigation.getByRole('heading', { level: 1 }).getByRole('link', { name: /virtualized list with 1,000/i });
+    await link.click();
     await expect(page).toHaveURL(path);
     expect(await document.evaluate(original => original === window.document)).toBe(true);
   } else {
@@ -60,7 +64,18 @@ async function checkList(list, rows) {
 for (const navigate of [false, true]) {
   test.describe(navigate ? 'by navigation' : 'by address', () => {
     test('mixed heights and scrolling', async ({ page }) => {
-      await checkList(await open(page, navigate), source());
+      const list = await open(page, navigate);
+      for (const height of [720, 960]) {
+        await page.setViewportSize({ width: 1280, height });
+        await expect.poll(() => list.evaluate(el => {
+          const padding = parseFloat(getComputedStyle(el.parentElement).paddingBottom);
+          return {
+            bottom: Math.round(el.getBoundingClientRect().bottom + padding),
+            pageHeight: document.scrollingElement.scrollHeight,
+          };
+        })).toEqual({ bottom: height, pageHeight: height });
+        await checkList(list, source());
+      }
     });
 
     test('empty first render followed by a full source', async ({ page }) => {
