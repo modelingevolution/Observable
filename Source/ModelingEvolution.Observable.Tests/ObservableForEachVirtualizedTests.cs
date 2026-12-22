@@ -210,7 +210,7 @@ public class ObservableForEachVirtualizedTests
     /// </summary>
     [Theory]
     [MemberData(nameof(ModesAndShapes))]
-    public void ReplaceAtIndex_ShowsTheNewItem_OtherRowsKeepTheirInstance(ObservableForEachMode mode, bool inpc)
+    public async Task ReplaceAtIndex_ShowsTheNewItem_OtherRowsKeepTheirInstance(ObservableForEachMode mode, bool inpc)
     {
         using var ctx = NewContext();
         var source = Items(mode == ObservableForEachMode.All ? WindowSize : 1000);
@@ -224,9 +224,9 @@ public class ObservableForEachVirtualizedTests
 
         var before = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
 
-        source[4] = new CardModel("r4", "replaced");
+        await RenderAfterChange(cut, () => source[4] = new CardModel("r4", "replaced"));
 
-        cut.WaitForAssertion(() => RenderedIds(cut)[4].Should().Be("r4"));
+        RenderedIds(cut)[4].Should().Be("r4");
         RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
         var after = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
         before.Keys.Where(id => id != "m4").Should().OnlyContain(id => after[id] == before[id],
