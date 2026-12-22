@@ -31,10 +31,12 @@ function page() {
 }
 
 // A .NET helper whose RenderRange answers are held until the test releases them, in the order asked.
+let nextId = 0;
 function helper() {
   const asked = [];
   const answers = [];
   return {
+    _id: ++nextId,
     asked,
     invokeMethodAsync(method, first, count) {
       asked.push({ method, first, count });
@@ -94,7 +96,8 @@ function list(heights = [-1001, 48], rendered = { first: 0, count: 130 }, scroll
   const dom = page();
   dom.container.scrollTop = scrolledTo;
   const dotNet = helper();
-  lib.init(dotNet, dom.before, dom.after, heights, 15, rendered);
+  // Blazor deserializes a fresh wrapper for the same .NET object on each call.
+  lib.init({ ...dotNet }, dom.before, dom.after, heights, 15, rendered);
   return { dom, dotNet };
 }
 const scrollTo = (dom, top) => { dom.container.scrollTop = top; notify([{ isIntersecting: true, target: dom.after }]); };
@@ -144,34 +147,44 @@ test('the spacers are set from the range an ANSWER says it rendered, never ahead
 
 test('a diff that touches the window by index: the window re-asked, the spacers from the browser\'s own sums', async () => {
   const { dom, dotNet } = list();
-  lib.diff(dotNet, [{ at: 5, remove: 0, insert: [48] }]);   // a card added at row 5, inside the drawn range
+  lib.diff({ ...dotNet }, [{ at: 5, remove: 0, insert: [48] }]);   // a card added at row 5, inside the drawn range
   assert.equal(dotNet.asked.length, 1, 're-asked');
   assert.equal(px(dom.after), 48 * (1002 - 130), 'the after-spacer from the new sums at once');
 });
 
 test('a diff that touches the window by a HEIGHT at unchanged indices (a fold: 48 -> 56): re-asked', () => {
   const { dotNet } = list();
-  lib.diff(dotNet, [{ at: 7, remove: 1, insert: [56] }]);
+  lib.diff({ ...dotNet }, [{ at: 7, remove: 1, insert: [56] }]);
   assert.equal(dotNet.asked.length, 1);
 });
 
 test('a diff outside the window: the spacers from the new sums, nothing asked', () => {
   const { dom, dotNet } = list();
-  lib.diff(dotNet, [{ at: 900, remove: 1, insert: [] }]);
+  lib.diff({ ...dotNet }, [{ at: 900, remove: 1, insert: [] }]);
   assert.equal(dotNet.asked.length, 0);
   assert.equal(px(dom.after), 48 * (1000 - 130));
 });
 
 test('the splices of one change are applied in order and ask once', () => {
   const { dom, dotNet } = list();
-  lib.diff(dotNet, [{ at: 3, remove: 1, insert: [] }, { at: 4, remove: 0, insert: [48] }, { at: 0, remove: 1, insert: [56] }]);
+  lib.diff({ ...dotNet }, [{ at: 3, remove: 1, insert: [] }, { at: 4, remove: 0, insert: [48] }, { at: 0, remove: 1, insert: [56] }]);
   assert.equal(dotNet.asked.length, 1);
   assert.equal(px(dom.after), 48 * (1001 - 130), 'a move and a taller first row: as many rows as before, below the page all of 48');
 });
 
+test('an empty first render accepts a full source on the next interop call', async () => {
+  const { dom, dotNet } = list([], { first: 0, count: 0 });
+  assert.equal(px(dom.after), 0);
+  lib.diff({ ...dotNet }, [{ at: 0, remove: 2147483647, insert: [-1000, 40] }]);
+  assert.equal(px(dom.after), 40000);
+  assert.deepEqual(dotNet.asked, [{ method: 'RenderRange', first: 0, count: 28 }]);
+  await dotNet.answer();
+  assert.equal(px(dom.after), 40 * (1000 - 28));
+});
+
 test('another list: every row goes, the new ones come', () => {
   const { dom, dotNet } = list();
-  lib.diff(dotNet, [{ at: 0, remove: 2147483647, insert: [-400, 48] }]);
+  lib.diff({ ...dotNet }, [{ at: 0, remove: 2147483647, insert: [-400, 48] }]);
   assert.equal(px(dom.after), 48 * (400 - 130));
   assert.equal(dotNet.asked.length, 1);
 });
@@ -179,7 +192,7 @@ test('another list: every row goes, the new ones come', () => {
 test('scroll to index: at once, then that window asked; resolved when it is answered', async () => {
   const { dom, dotNet } = list();
   let done = false;
-  const scrolled = lib.scrollToIndex(dotNet, 600, 'center').then(() => { done = true; });
+  const scrolled = lib.scrollToIndex({ ...dotNet }, 600, 'center').then(() => { done = true; });
   assert.equal(dom.container.scrollTop, 600 * 48 - (500 - 48) / 2, 'centred, at once');
   assert.equal(dotNet.asked.length, 1);
   await tick();
@@ -191,9 +204,9 @@ test('scroll to index: at once, then that window asked; resolved when it is answ
 
 test('scroll to index, nearest: a row in view does not move; one below lands at the bottom edge', () => {
   const { dom, dotNet } = list();
-  lib.scrollToIndex(dotNet, 3, 'nearest');
+  lib.scrollToIndex({ ...dotNet }, 3, 'nearest');
   assert.equal(dom.container.scrollTop, 0, 'in view: no scroll');
-  lib.scrollToIndex(dotNet, 20, 'nearest');
+  lib.scrollToIndex({ ...dotNet }, 20, 'nearest');
   assert.equal(dom.container.scrollTop, 21 * 48 - 500, 'brought just inside the bottom edge');
 });
 
@@ -201,7 +214,7 @@ test('nothing after dispose: a pending ask is dropped and an answer sends nothin
   const { dom, dotNet } = list();
   scrollTo(dom, 2000);
   scrollTo(dom, 30000);
-  lib.dispose(dotNet);
+  lib.dispose({ ...dotNet });
   await dotNet.answer();
   assert.equal(dotNet.asked.length, 1, 'the list is gone: no request for it');
 });
