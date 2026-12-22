@@ -31,7 +31,7 @@
 
     <MudText Class="mb-2" data-testid="summary">@_view.Count rows · @_view.Sum(row => row.Height) px</MudText>
     <div style="flex: 1; min-height: 0; overflow-y: auto" data-testid="list">
-        <ObservableForEach ItemSource="_view" Mode="ObservableForEachMode.Virtualized" Context="row">
+        <ObservableForEach ItemSource="_view" Mode="ObservableForEachMode.Virtualized" FollowEnd="_followEnd" Context="row">
             <div class="d-flex align-center justify-space-between px-4 mud-paper mud-border-lines-default border-b"
                  data-id="@row.Id" style="height: @(row.Height)px; box-sizing: border-box">
                 <span>Row @row.Id</span>

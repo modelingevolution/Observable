@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -212,6 +213,26 @@ public class VirtualizedRangeTests
 
         Diffs(module).Should().Equal("at 5 remove 0 insert [56]");
         Ids(cut)[5].Should().Be("new");
+    }
+
+    [Fact]
+    public async Task FollowEnd_marks_only_adds_even_when_a_move_inserts_at_the_end()
+    {
+        using var ctx = Context(out var module);
+        var rows = new ObservableCollection<Row>(Rows(1001));
+        var cut = Render(ctx, rows);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () =>
+        {
+            rows.Move(0, rows.Count - 1);
+            rows.Add(new Row("new", 56));
+        });
+
+        var diff = module.Invocations.Single(i => i.Identifier == "diff");
+        var splices = JsonSerializer.SerializeToElement(diff.Arguments[1], JsonSerializerOptions.Web);
+        splices.EnumerateArray().Select(s => s.TryGetProperty("followEnd", out var follow) && follow.GetBoolean())
+            .Should().Equal(false, false, true);
     }
 
     [Fact]
