@@ -41,8 +41,8 @@ public class ObservableCollectionView<TDst, TSrc> :
     // The source as its notices said it: each item's row, and whether the view shows it. And the one row of each source item.
     private readonly List<Slot> _slots = [];
     private readonly Dictionary<SourceKey, Kept> _kept = [];
-    private bool _nothingHeard = true;   // no notice of the source yet
-    private bool _outOfStep;             // the slots or the visible rows may be wrong: the next notice reads the source whole
+    private bool _nothingHeard;       // no notice since the source was read
+    private bool _outOfStep = true;   // the slots or the visible rows may be wrong: the next change or filter reads the source
 
     // The view's own gate: one change at a time. What a change says waits in _toSay and is said after the gate is left, in the order the changes
     // were made, by one thread at a time. Readers take nothing. The source's gate is never taken: a listener of the source may wait, on the
@@ -67,7 +67,6 @@ public class ObservableCollectionView<TDst, TSrc> :
         {
             // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
             source.CollectionChanged += OnSourceChanged;
-            ReadSource();
             CompareAll();
         }
         _filtered.CollectionChanged += (_, e) =>
@@ -154,17 +153,16 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     private void Hear(NotifyCollectionChangedEventArgs e)
     {
-        // The first notice may be of a change made just before the source was read: then the slots have it. An item replaced says itself again.
-        bool known = _nothingHeard && e.Action != NotifyCollectionChangedAction.Replace && SlotsAreTheSource();
+        // The first notice after the source was read may be of a change made just before: then the slots have it. An item replaced says itself again,
+        // and a reset reads the source again.
+        bool known = _nothingHeard && !_outOfStep
+            && e.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Move
+            && SlotsAreTheSource();
         _nothingHeard = false;
         if (known) return;
         bool whole = _outOfStep;
         _outOfStep = true;   // until the notice is through: a filter or a converter may throw
-        if (whole || !Apply(e))
-        {
-            ReadSource();
-            CompareAll();
-        }
+        if (whole || !Apply(e)) CompareAll();
         _outOfStep = false;
     }
 
@@ -299,12 +297,14 @@ public class ObservableCollectionView<TDst, TSrc> :
         IList<TSrc> now = _internal is ObservableCollection<TSrc> own ? own.Items : _internal;
         for (int i = 0; i < now.Count; i++) _slots.Add(new Slot(Come(now[i]), false));
         for (int i = 0; i < before.Count; i++) Go(before[i].Kept);
+        _nothingHeard = true;
     }
 
     // The filter is asked for every row, and the view is brought to the rows that pass, in the source's order (the comparer's when one is set), in
-    // place: a row that stays is not touched; one that comes, goes or moves is one notice.
+    // place: a row that stays is not touched; one that comes, goes or moves is one notice. The source is read first when the view is out of step.
     private void CompareAll()
     {
+        if (_outOfStep) ReadSource();
         _outOfStep = true;   // until it is through
         var target = new List<TDst>(_slots.Count);
         for (int i = 0; i < _slots.Count; i++)

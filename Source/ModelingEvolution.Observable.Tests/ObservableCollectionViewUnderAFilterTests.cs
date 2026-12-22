@@ -317,6 +317,26 @@ public class ObservableCollectionViewUnderAFilterTests
         string.Join(' ', rows.Select(r => r.Source.Name)).Should().Be(shown);
     }
 
+    private sealed class Said : System.Collections.ObjectModel.ObservableCollection<Step>
+    {
+        public void Reset() => OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
+    [Fact]
+    public void Each_reset_of_the_source_asks_the_filter_again_though_the_steps_are_the_same()
+    {
+        var program = new Said { new("a"), new("b"), new("c") };
+        using var rows = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program) { Filter = r => !r.Source.Folded };
+
+        program[0].Folded = true;
+        program.Reset();
+        rows.Select(r => r.Source.Name).Should().Equal("b", "c");
+        program[1].Folded = true;
+        program.Reset();
+
+        rows.Select(r => r.Source.Name).Should().Equal("c");
+    }
+
     [Fact]
     public void A_filter_set_before_the_view_has_heard_of_a_change_shows_it_once()
     {
