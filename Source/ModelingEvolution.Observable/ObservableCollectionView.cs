@@ -139,6 +139,9 @@ public class ObservableCollectionView<TDst, TSrc> :
     /// <summary>Something to say, and those who listened when it happened: one who starts to listen later has read the view with the change in it.</summary>
     private readonly record struct Notice(NotifyCollectionChangedEventHandler? Collection, PropertyChangedEventHandler? Property, EventArgs Args);
 
+    // Not the collection's own Count: that remembers, for the thread, the list it counted, and so keeps rows alive that have gone.
+    private int ShownCount => _filtered.Items.Count;
+
     private static SourceKey KeyOf(TDst dst) => new(dst.Source);
 
     /// <summary>The row of a source item that comes; the converter runs only when the item does not stand in the source already.</summary>
@@ -345,7 +348,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         }
         if (_comparer != null) target = target.OrderBy(x => x, _comparer).ToList();
         if (target.Count > 0) SyncFiltered(target);
-        else if (_filtered.Count > 0) _filtered.Clear();
+        else if (ShownCount > 0) _filtered.Clear();
         _outOfStep = false;
     }
 
@@ -356,7 +359,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     public void Refresh(TDst item) => Change(() =>
     {
         SourceKey key = KeyOf(item);
-        for (int i = 0; i < _filtered.Count; i++)
+        for (int i = 0; i < ShownCount; i++)
         {
             if (!KeyOf(_filtered[i]).Equals(key)) continue;
             _filtered[i] = item;
@@ -368,38 +371,38 @@ public class ObservableCollectionView<TDst, TSrc> :
     {
         var wanted = new Dictionary<SourceKey, int>(target.Count);
         for (int i = 0; i < target.Count; i++) wanted[KeyOf(target[i])] = i;
-        var shown = new HashSet<SourceKey>(_filtered.Count);
-        for (int i = 0; i < _filtered.Count; i++) shown.Add(KeyOf(_filtered[i]));
+        var shown = new HashSet<SourceKey>(ShownCount);
+        for (int i = 0; i < ShownCount; i++) shown.Add(KeyOf(_filtered[i]));
 
         for (int i = 0; i < target.Count; i++)
         {
             SourceKey want = KeyOf(target[i]);
             // What stands here and is wanted neither here nor further down goes: replaced by the wanted item when that is new, else removed.
-            while (i < _filtered.Count && !(wanted.TryGetValue(KeyOf(_filtered[i]), out int last) && last >= i))
+            while (i < ShownCount && !(wanted.TryGetValue(KeyOf(_filtered[i]), out int last) && last >= i))
             {
                 if (shown.Add(want)) _filtered[i] = target[i];
                 else _filtered.RemoveAt(i);
             }
-            if (i < _filtered.Count && KeyOf(_filtered[i]).Equals(want)) continue;
-            if (i >= _filtered.Count || shown.Add(want))
+            if (i < ShownCount && KeyOf(_filtered[i]).Equals(want)) continue;
+            if (i >= ShownCount || shown.Add(want))
             {
                 _filtered.Insert(i, target[i]);
                 continue;
             }
             // The wanted item is next: the one here moved down, to its own place. Else the wanted one moved up, to here.
-            if (i + 1 < _filtered.Count && KeyOf(_filtered[i + 1]).Equals(want))
+            if (i + 1 < ShownCount && KeyOf(_filtered[i + 1]).Equals(want))
             {
-                _filtered.Move(i, Math.Min(wanted[KeyOf(_filtered[i])], _filtered.Count - 1));
+                _filtered.Move(i, Math.Min(wanted[KeyOf(_filtered[i])], ShownCount - 1));
                 continue;
             }
             int found = -1;
-            for (int j = i + 2; j < _filtered.Count && found < 0; j++)
+            for (int j = i + 2; j < ShownCount && found < 0; j++)
                 if (KeyOf(_filtered[j]).Equals(want)) found = j;
             if (found >= 0) _filtered.Move(found, i);
             else _filtered.Insert(i, target[i]);
         }
-        while (_filtered.Count > target.Count)
-            _filtered.RemoveAt(_filtered.Count - 1);
+        while (ShownCount > target.Count)
+            _filtered.RemoveAt(ShownCount - 1);
     }
 
     /// <summary>Initializes a new instance that projects and observes the given source list.</summary>
