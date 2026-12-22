@@ -320,13 +320,14 @@ public class ObservableCollectionView<TDst, TSrc> :
         return true;
     }
 
-    // The source read whole, at the start and at a reset. An enumeration of the library's own collection is of one state of it, whatever a writer
-    // does meanwhile (an index walk would not be). A row whose item is still there is kept.
+    // The source read whole, at the start and at a reset. The library's own collection is read as the one immutable list it published last,
+    // whatever a writer does meanwhile. A row whose item is still there is kept.
     private void ReadSource()
     {
         List<Slot> before = [.. _slots];
         _slots.Clear();
-        foreach (TSrc src in _internal) _slots.Add(new Slot(Come(src), false));
+        IList<TSrc> now = _internal is ObservableCollection<TSrc> own ? own.Items : _internal;
+        for (int i = 0; i < now.Count; i++) _slots.Add(new Slot(Come(now[i]), false));
         for (int i = 0; i < before.Count; i++) Go(before[i].Kept);
     }
 
