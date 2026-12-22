@@ -5,6 +5,10 @@
 <MudPopoverProvider />
 
 <MudContainer Class="pa-4">
+    <MudStack Row="true" Class="mb-4" data-interactive="@RendererInfo.IsInteractive.ToString()">
+        <MudLink Href="/virtualized">Virtualized list</MudLink>
+        <MudLink Href="/virtualized/late">Load after first render</MudLink>
+    </MudStack>
     <MudText Typo="Typo.h5">MudTable over a live ObservableCollection</MudText>
     <MudText Typo="Typo.body2" Class="mb-2">
         Fold thread mutates the collection every 50 ms (add / insert-at-0 / remove / in-place Hits++). The table is

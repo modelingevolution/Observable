@@ -1,0 +1,101 @@
+@page "/virtualized"
+@page "/virtualized/late"
+@using ModelingEvolution.Observable.Blazor
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Virtualized list</PageTitle>
+<MudThemeProvider IsDarkMode="true" />
+<MudPopoverProvider />
+
+<MudContainer Class="pa-4">
+    <MudLink Href="/">Live table</MudLink>
+    <MudText Typo="Typo.h5">Virtualized list</MudText>
+    <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="my-3">
+        <MudTextField T="string" Label="Filter by row number" @bind-Value="_search" Immediate="true" />
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyFilter">Apply filter</MudButton>
+        <MudButton OnClick="ClearFilter">Clear filter</MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="AnotherSource">Another source</MudButton>
+    </MudStack>
+    <MudText Typo="Typo.subtitle2">Edit the source before filtering</MudText>
+    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="my-2">
+        <MudButton Variant="Variant.Filled" OnClick="() => _source.Insert(0, ++_next)">Add at top</MudButton>
+        <MudButton Variant="Variant.Filled" OnClick="() => _source.Insert(_source.Count / 2, ++_next)">Add in middle</MudButton>
+        <MudButton Variant="Variant.Filled" OnClick="() => _source.Add(++_next)">Add at end</MudButton>
+        <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source.RemoveAt(0)">Remove first</MudButton>
+        <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source.Move(0, _source.Count - 1)">Move first to end</MudButton>
+        <MudButton Variant="Variant.Filled" Disabled="@(_source.Count == 0)" OnClick="() => _source[0] = ++_next">Replace first</MudButton>
+        <MudButton Variant="Variant.Filled" Disabled="@(_view.Count == 0)" OnClick="ChangeHeight">Change first visible height</MudButton>
+    </MudStack>
+
+    <MudText Class="mb-2" data-testid="summary">@_view.Count rows · @_view.Sum(row => row.Height) px</MudText>
+    <div style="height: 420px; overflow-y: auto" data-testid="list">
+        <ObservableForEach ItemSource="_view" Mode="ObservableForEachMode.Virtualized" Context="row">
+            <div class="d-flex align-center justify-space-between px-4 mud-paper mud-border-lines-default border-b"
+                 data-id="@row.Id" style="height: @(row.Height)px; box-sizing: border-box">
+                <span>Row @row.Id</span>
+                <span>@row.Height px</span>
+            </div>
+        </ObservableForEach>
+    </div>
+</MudContainer>
+
+@code {
+    private sealed record ListRow(int Source) : IViewFor<int>, IVirtualItem
+    {
+        public int Id => Source;
+        public double Height { get; set; } = 32 + Source % 3 * 8 + (Source - 1) / 1000 * 4;
+    }
+
+    private ObservableCollection<int> _source = new();
+    private ObservableCollectionView<ListRow, int> _view = default!;
+    private int _next;
+    private string _search = "";
+
+    protected override void OnInitialized()
+    {
+        if (Navigation.ToBaseRelativePath(Navigation.Uri) == "virtualized/late")
+            _view = new(id => new ListRow(id), _source);
+        else
+            AnotherSource();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && _view.Count == 0)
+        {
+            AnotherSource();
+            StateHasChanged();
+        }
+    }
+
+    private void AnotherSource()
+    {
+        _view?.Dispose();
+        _source = new(Enumerable.Range(_next + 1, 1000));
+        _next += _source.Count;
+        _view = new(id => new ListRow(id), _source);
+        ApplyFilter();
+    }
+
+    private void ChangeHeight()
+    {
+        var row = _view[0];
+        row.Height += 16;
+        _view.Refresh(row);
+    }
+
+    private void ApplyFilter()
+    {
+        var text = _search;
+        _view.Filter = string.IsNullOrEmpty(text) ? null! : row => row.Id.ToString().Contains(text);
+    }
+
+    private void ClearFilter()
+    {
+        _search = "";
+        ApplyFilter();
+    }
+
+    public void Dispose() => _view.Dispose();
+}
