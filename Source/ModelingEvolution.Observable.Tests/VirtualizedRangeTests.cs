@@ -2,6 +2,8 @@ using System.Text.Json;
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 using ModelingEvolution.Observable.Blazor;
 
 namespace ModelingEvolution.Observable.Tests;
@@ -156,19 +158,48 @@ public class VirtualizedRangeTests
             .Which.Arguments.Skip(1).Should().Equal([600, "nearest"]);
     }
 
+    // An unanswered bUnit SetupVoid expires on a timer. Keep both scrolls pending until the test answers.
+    private sealed class ScrollModule : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<int> Calls { get; } = [];
+        public void Answer() => _reply.SetResult();
+
+        public async ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args)
+        {
+            if (identifier == "import") return (T)(object)this;
+            if (identifier == "scrollToIndex")
+            {
+                Calls.Add((int)args![1]!);
+                await _reply.Task;
+            }
+            return default!;
+        }
+
+        public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken token, object?[]? args)
+            => InvokeAsync<T>(identifier, args);
+
+        public ValueTask DisposeAsync() => default;
+    }
+
     [Fact]
     public async Task ScrollToIndex_a_second_call_completes_the_first_the_last_asked_wins()
     {
-        using var ctx = Context(out var module);
-        module.SetupVoid("scrollToIndex", _ => true);   // left unanswered
+        using var ctx = new BunitContext();
+        var module = new ScrollModule();
+        ctx.Services.AddSingleton<IJSRuntime>(module);
         var cut = Render(ctx, Rows(1001));
         var list = cut.FindComponent<ModelingEvolution.Observable.Blazor.Virtualization.VirtualizedList<Row>>().Instance;
 
         var first = cut.InvokeAsync(() => list.ScrollToIndexAsync(600));
+        first.IsCompleted.Should().BeFalse();
         var second = cut.InvokeAsync(() => list.ScrollToIndexAsync(700));
 
-        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        await first;
+        await cut.InvokeAsync(() => module.Calls.Should().Equal(600, 700));
         second.IsCompleted.Should().BeFalse("the last asked waits for its own answer");
+        module.Answer();
+        await second;
     }
 
     [Fact]
