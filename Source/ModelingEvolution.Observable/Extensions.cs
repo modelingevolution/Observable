@@ -13,6 +13,7 @@ namespace ModelingEvolution.Observable
     /// </summary>
     /// <typeparam name="T">The type of elements in the collection.</typeparam>
     public class ObservableCollectionView<T> :
+    IClassifiesAppends,
     INotifyCollectionChanged,
     INotifyPropertyChanged,
     IList<T>,
@@ -26,7 +27,7 @@ namespace ModelingEvolution.Observable
     IDisposable
     {
         private readonly IList<T> _internal;
-        private readonly ObservableCollection<T> _filtered;
+        private readonly ViewRows<T> _filtered;
         private Predicate<T> _filter;
         private IComparer<T> _comparer;
 
@@ -107,7 +108,12 @@ namespace ModelingEvolution.Observable
         {
             for (int i = 0; i < target.Count; ++i)
             {
-                if (i < this._filtered.Count && (object)this._filtered[i] == (object)target[i])
+                if (i == this._filtered.Count)
+                {
+                    this._filtered.RevealTail(target, i);
+                    return;
+                }
+                if ((object)this._filtered[i] == (object)target[i])
                     continue;
                 int found = -1;
                 for (int j = i + 1; j < this._filtered.Count; ++j)
@@ -130,6 +136,7 @@ namespace ModelingEvolution.Observable
         private void Merge()
         {
             int index = 0;
+            List<T>? tail = null;
             foreach (T obj in (IEnumerable<T>)this._internal)
             {
                 if (index < this._filtered.Count)
@@ -145,10 +152,11 @@ namespace ModelingEvolution.Observable
                 }
                 else if (this._filter(obj))
                 {
-                    this._filtered.Add(obj);
+                    (tail ??= []).Add(obj);
                     ++index;
                 }
             }
+            if (tail != null) this._filtered.InsertRange(tail);
             while (index < this._filtered.Count)
                 this._filtered.RemoveAt(index);
         }
@@ -166,8 +174,8 @@ namespace ModelingEvolution.Observable
         public ObservableCollectionView(IList<T> src = null)
         {
             this._internal = src ?? (IList<T>)new ObservableCollection<T>();
-            this._filtered = new ObservableCollection<T>();
-            this._filtered.AddRange<T>((IEnumerable<T>)this._internal);
+            this._filtered = new ViewRows<T>();
+            this._filtered.InsertRange([.. this._internal]);
             if (!(this._internal is INotifyCollectionChanged collectionChanged))
                 throw new ArgumentException("Source collection must implement INotifyCollectionChanged");
             collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.SourceCollectionChanged);
@@ -196,14 +204,15 @@ namespace ModelingEvolution.Observable
         {
             if (args.Action == NotifyCollectionChangedAction.Add)
             {
-                T[] array = args.NewItems.OfType<T>().Where<T>((Func<T, bool>)(x => this._filter(x))).ToArray<T>();
-                if (this._comparer != null)
-                {
-                    foreach (T item in array)
-                        this._filtered.InsertSorted(item, this._comparer);
-                }
+                var rows = args.NewItems!.OfType<T>().Where(x => this._filter(x)).ToList();
+                // A view can be ahead of its queued notices. Trust its decision at insertion.
+                bool appended = args is not ViewOnlyAdd && (this._internal is IClassifiesAppends
+                    || args.NewStartingIndex >= 0 && args.NewStartingIndex + args.NewItems!.Count == this._internal.Count);
+                if (this._comparer == null)
+                    this._filtered.InsertRange(rows, appended);
                 else
-                    this._filtered.AddRange<T>((IEnumerable<T>)array);
+                    foreach (T item in rows)
+                        this._filtered.InsertSortedFromSource(item, this._comparer, appended);
             }
             else if (args.Action == NotifyCollectionChangedAction.Remove)
             {
@@ -259,7 +268,8 @@ namespace ModelingEvolution.Observable
                     return;
                 this._filtered.Clear();
                 IEnumerable<T> filtered = this._internal.Where<T>((Func<T, bool>)(x => this._filter(x)));
-                this._filtered.AddRange<T>(this._comparer != null ? filtered.OrderBy<T, T>(x => x, this._comparer) : filtered);
+                if (this._comparer != null) filtered = filtered.OrderBy(x => x, this._comparer);
+                this._filtered.InsertRange(filtered.ToList());
             }
         }
 

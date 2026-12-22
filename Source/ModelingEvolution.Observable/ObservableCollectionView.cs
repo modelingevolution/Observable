@@ -18,6 +18,7 @@ namespace ModelingEvolution.Observable;
 /// <typeparam name="TDst">The destination (view-model) item type, must implement <see cref="IViewFor{TSrc}"/> and <see cref="IEquatable{TDst}"/>.</typeparam>
 /// <typeparam name="TSrc">The source item type.</typeparam>
 public class ObservableCollectionView<TDst, TSrc> :
+    IClassifiesAppends,
     IObservableCollectionView<TDst, TSrc>,
     INotifyCollectionChanged,
     INotifyPropertyChanged,
@@ -34,7 +35,7 @@ public class ObservableCollectionView<TDst, TSrc> :
 {
     private readonly Func<TSrc, TDst> _convertItem;
     private readonly IList<TSrc> _internal;
-    private readonly ObservableCollection<TDst> _filtered;
+    private readonly ViewRows<TDst> _filtered;
     private Predicate<TDst>? _filter;
     private IComparer<TDst>? _comparer;
 
@@ -61,7 +62,7 @@ public class ObservableCollectionView<TDst, TSrc> :
             throw new ArgumentException("src must implement INotifyCollectionChanged");
         _convertItem = convertItem;
         _internal = src;
-        _filtered = new ObservableCollection<TDst>();
+        _filtered = new ViewRows<TDst>();
         _hear = Hear;
         lock (_gate)
         {
@@ -166,13 +167,14 @@ public class ObservableCollectionView<TDst, TSrc> :
         _outOfStep = false;
     }
 
-    // The notice itself, item by item; false when it does not say what and where (a reset).
+    // A source range stays contiguous through filtering unless a comparer reorders it.
     private bool Apply(NotifyCollectionChangedEventArgs e)
     {
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add when e.NewStartingIndex >= 0:
-                for (int i = 0; i < e.NewItems!.Count; i++) Added(e.NewStartingIndex + i, (TSrc)e.NewItems[i]!);
+                bool appended = e is not ViewOnlyAdd && e.NewStartingIndex == _slots.Count;
+                Added(e.NewStartingIndex, e.NewItems!, appended);
                 return true;
             case NotifyCollectionChangedAction.Remove when e.OldStartingIndex >= 0:
                 for (int i = 0; i < e.OldItems!.Count; i++) Removed(e.OldStartingIndex);
@@ -188,12 +190,19 @@ public class ObservableCollectionView<TDst, TSrc> :
         }
     }
 
-    private void Added(int at, TSrc src)
+    private void Added(int at, IList items, bool appended)
     {
-        Kept kept = Come(src);
-        bool shown = Passes(kept.Row);
-        _slots.Insert(at, new Slot(kept, shown));
-        if (shown) _filtered.Insert(PlaceOf(at), kept.Row);
+        var range = _comparer is null && items.Count > 1 ? new List<TDst>(items.Count) : null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            Kept kept = Come((TSrc)items[i]!);
+            bool shown = Passes(kept.Row);
+            _slots.Insert(at + i, new Slot(kept, shown));
+            if (!shown) continue;
+            if (range is null) _filtered.InsertFromSource(PlaceOf(at + i), kept.Row, appended);
+            else range.Add(kept.Row);
+        }
+        if (range is { Count: > 0 }) _filtered.InsertRange(range, appended, PlaceOf(at));
     }
 
     private void Removed(int at)
@@ -301,7 +310,7 @@ public class ObservableCollectionView<TDst, TSrc> :
     }
 
     // The filter is asked for every row, and the view is brought to the rows that pass, in the source's order (the comparer's when one is set), in
-    // place: a row that stays is not touched; one that comes, goes or moves is one notice. The source is read first when the view is out of step.
+    // place. A row that stays is not touched. A newly visible suffix is one notice.
     private void CompareAll()
     {
         if (_outOfStep) ReadSource();
@@ -321,12 +330,21 @@ public class ObservableCollectionView<TDst, TSrc> :
 
     private void SyncFiltered(List<TDst> target)
     {
+        // A newly visible suffix needs one insert, even when the entire view was hidden.
+        int first = 0;
+        while (first < ShownCount && first < target.Count && KeyOf(_filtered[first]).Equals(KeyOf(target[first]))) first++;
+        if (first == ShownCount)
+        {
+            _filtered.RevealTail(target, first);
+            return;
+        }
+
         var wanted = new Dictionary<SourceKey, int>(target.Count);
         for (int i = 0; i < target.Count; i++) wanted[KeyOf(target[i])] = i;
         var shown = new HashSet<SourceKey>(ShownCount);
         for (int i = 0; i < ShownCount; i++) shown.Add(KeyOf(_filtered[i]));
 
-        for (int i = 0; i < target.Count; i++)
+        for (int i = first; i < target.Count; i++)
         {
             SourceKey want = KeyOf(target[i]);
             // What stands here and is wanted neither here nor further down goes: replaced by the wanted item when that is new, else removed.
@@ -336,7 +354,12 @@ public class ObservableCollectionView<TDst, TSrc> :
                 else _filtered.RemoveAt(i);
             }
             if (i < ShownCount && KeyOf(_filtered[i]).Equals(want)) continue;
-            if (i >= ShownCount || shown.Add(want))
+            if (i >= ShownCount)
+            {
+                _filtered.RevealTail(target, i);
+                return;
+            }
+            if (shown.Add(want))
             {
                 _filtered.Insert(i, target[i]);
                 continue;

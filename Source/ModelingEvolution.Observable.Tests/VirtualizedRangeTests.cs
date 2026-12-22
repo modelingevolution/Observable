@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Text.Json;
 using Bunit;
 using FluentAssertions;
@@ -20,7 +21,10 @@ public class VirtualizedRangeTests
     private const string Module = "./_content/ModelingEvolution.Observable.Blazor/virtualization.js";
     private const int Overscan = 15;
 
-    public sealed record Row(string Name, double Height) : IVirtualItem;
+    public sealed record Row(string Name, double Height) : IVirtualItem, IViewFor<string>
+    {
+        string IViewFor<string>.Source => Name;
+    }
 
     private static List<Row> Rows(int count, double height = 48) => [.. Enumerable.Range(0, count).Select(i => new Row($"r{i}", height))];
 
@@ -264,6 +268,98 @@ public class VirtualizedRangeTests
         var splices = JsonSerializer.SerializeToElement(diff.Arguments[1], JsonSerializerOptions.Web);
         splices.EnumerateArray().Select(s => s.TryGetProperty("followEnd", out var follow) && follow.GetBoolean())
             .Should().Equal(false, false, true);
+    }
+
+    [Fact]
+    public async Task FollowEnd_ignores_an_insert_before_a_hidden_tail_and_the_tail_becoming_visible()
+    {
+        using var ctx = Context(out var module);
+        var source = new ObservableCollection<Row>(Rows(3));
+        using var view = new ObservableCollectionView<Row>(source) { Filter = row => row.Name != "r2" };
+        var cut = Render(ctx, view);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () =>
+        {
+            source.Insert(2, new Row("inserted", 56));
+            view.Filter = null!;
+        });
+
+        var splices = module.Invocations.Where(i => i.Identifier == "diff")
+            .SelectMany(i => JsonSerializer.SerializeToElement(i.Arguments[1], JsonSerializerOptions.Web).EnumerateArray())
+            .ToArray();
+        splices.Select(s => s.GetProperty("at").GetInt32()).Should().Equal(2, 3);
+        splices.Any(s => s.TryGetProperty("followEnd", out _)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task FollowEnd_keeps_both_appends_when_the_source_is_ahead_of_its_notices()
+    {
+        using var ctx = Context(out var module);
+        var source = new ObservableCollection<string> { "a" };
+        using var projection = new ObservableCollectionView<Row, string>(name => new Row(name, 48), source);
+        // Count is delivered while the first Add is still queued. Queue the second Add behind it.
+        projection.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(projection.Count) && projection.Count == 2) source.Add("c");
+        };
+        var deliveries = new List<(int At, int Count)>();
+        projection.CollectionChanged += (_, e) => deliveries.Add((e.NewStartingIndex, projection.Count));
+        using var view = new ObservableCollectionView<Row>(projection);
+        var cut = Render(ctx, view);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () => source.Add("b"));
+
+        deliveries.Should().Equal((1, 3), (2, 3));
+        var splices = module.Invocations.Where(i => i.Identifier == "diff")
+            .SelectMany(i => JsonSerializer.SerializeToElement(i.Arguments[1], JsonSerializerOptions.Web).EnumerateArray())
+            .ToArray();
+        splices.Select(s => s.GetProperty("at").GetInt32()).Should().Equal(1, 2);
+        splices.Select(s => s.TryGetProperty("followEnd", out var follow) && follow.GetBoolean()).Should().Equal(true, true);
+    }
+
+    private sealed class RangeSource : List<string>, INotifyCollectionChanged
+    {
+        public event NotifyCollectionChangedEventHandler? CollectionChanged;
+
+        public void AppendRows(params string[] rows)
+        {
+            int at = Count;
+            AddRange(rows);
+            CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, rows, at));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nested_views_keep_one_range_and_its_origin_when_rows_appear_at_the_end(bool filterProjection)
+    {
+        using var ctx = Context(out var module);
+        var source = new RangeSource { "a", "b", "c" };
+        using var first = new ObservableCollectionView<string>(source);
+        using var projection = new ObservableCollectionView<Row, string>(name => new Row(name, 48), first);
+        if (filterProjection) projection.Filter = row => row.Name == "a";
+        else first.Filter = name => name == "a";
+        using var last = new ObservableCollectionView<Row>(projection);
+        var cut = Render(ctx, last);
+        cut.Render(p => p.Add(x => x.FollowEnd, true));
+
+        await Gesture(cut, () =>
+        {
+            if (filterProjection) projection.Filter = null!;
+            else first.Filter = null!;
+        });
+        await Gesture(cut, () => source.AppendRows("d", "e"));
+
+        var splices = module.Invocations.Where(i => i.Identifier == "diff")
+            .SelectMany(i => JsonSerializer.SerializeToElement(i.Arguments[1], JsonSerializerOptions.Web).EnumerateArray())
+            .ToArray();
+        splices.Select(s => s.GetProperty("at").GetInt32()).Should().Equal(1, 3);
+        splices.Select(s => s.GetProperty("insert").GetRawText()).Should().Equal("[-2,48]", "[-2,48]");
+        splices.Select(s => s.TryGetProperty("followEnd", out var follow) && follow.GetBoolean()).Should().Equal(false, true);
+        Ids(cut).Should().Equal("a", "b", "c", "d", "e");
     }
 
     [Fact]

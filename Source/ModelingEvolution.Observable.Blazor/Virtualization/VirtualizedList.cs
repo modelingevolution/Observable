@@ -164,8 +164,8 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                // Only an Add can follow. A Move also inserts rows, possibly at the end.
-                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!), FollowEnd);
+                // A filtered view also says Add when it reveals an existing row.
+                _changes.Splice(start, e.NewStartingIndex, 0, HeightRuns.Of(e.NewItems!), FollowEnd && e is not ViewOnlyAdd);
                 break;
             case NotifyCollectionChangedAction.Remove:
                 _changes.Splice(start, e.OldStartingIndex, e.OldItems!.Count, []);

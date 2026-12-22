@@ -220,6 +220,26 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
     }
 
     protected virtual void InsertItem(int index, T item)
+        => InsertCore(index, item, viewOnly: false);
+
+    // The view owns the rows and hands them to the notification without modifying them again.
+    private protected void InsertRangeCore(int? at, List<T> rows, bool viewOnly)
+    {
+        if (rows.Count == 0) return;
+        lock (_writeGate)
+        {
+            CheckReentrancy();
+            int index = at ?? _items.Count;
+            Publish(_items.InsertRange(index, rows));
+            OnCountPropertyChanged();
+            OnIndexerPropertyChanged();
+            OnCollectionChanged(viewOnly
+                ? new ViewOnlyAdd(rows, index)
+                : new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, rows, index));
+        }
+    }
+
+    private protected void InsertCore(int index, T item, bool viewOnly)
     {
         lock (_writeGate)
         {
@@ -230,7 +250,9 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
             Publish(_items.Insert(index, item));
             OnCountPropertyChanged();
             OnIndexerPropertyChanged();
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
+            OnCollectionChanged(viewOnly
+                ? new ViewOnlyAdd(item, index)
+                : new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
         }
     }
 

@@ -177,6 +177,48 @@ for (const navigate of [false, true]) {
       }
     });
 
+    test('follow end keeps the last visible row in view when a filter reveals a suffix', async ({ page }) => {
+      const list = await open(page, navigate);
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(source().reduce((n, r) => n + r.height, 0));
+
+      // Advance the sample's ID counter before choosing the source. Only 5000–5003 lack a 4.
+      for (let i = 0; i < 3; i++) await click(page, 'Replace first');
+      for (let i = 0; i < 4; i++) await click(page, 'Another source');
+      await expect(list.locator('[data-id="4004"]')).toBeAttached();
+      const rows = Array.from({ length: 1000 }, (_, i) => {
+        const id = 4004 + i;
+        return { id, height: 32 + id % 3 * 8 + Math.floor((id - 1) / 1000) * 4 };
+      });
+      const height = rows.reduce((n, r) => n + r.height, 0);
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height);
+      const size = page.viewportSize();
+      await page.setViewportSize({ ...size, height: size.height - await list.evaluate(el => el.clientHeight) + 180 });
+      await enableFollowEnd(page);
+      await page.getByRole('textbox').fill('4');
+      await click(page, 'Apply filter');
+      await checkList(list, rows.slice(0, -4));
+
+      const id = await list.locator('[data-id]').last().getAttribute('data-id');
+      expect(id).toBe('4999');
+      const position = () => list.evaluate((el, id) => {
+        const rect = el.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+        const origin = el.getBoundingClientRect().top;
+        return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight, viewport: el.clientHeight,
+          row: rect ? [rect.top - origin, rect.bottom - origin] : null };
+      }, id);
+      const before = await position();
+      expect(height - (before.max + before.viewport)).toBeGreaterThan(before.viewport);
+      const last = list.locator(`[data-id="${id}"]`);
+      await expect(last).toBeInViewport();
+
+      await click(page, 'Clear filter');
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(height);
+      const after = await position();
+      console.log(JSON.stringify({ id, before, after }));
+      expect.soft(after.top, 'Clearing the filter must preserve scrollTop').toBe(before.top);
+      await expect(last, 'The previous last row must remain in view').toBeInViewport();
+    });
+
     test('apply and clear the view filter', async ({ page }) => {
       const list = await open(page, navigate);
       const rows = source();
