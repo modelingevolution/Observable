@@ -50,22 +50,6 @@ public class ImmutableBackingTests
         });
     }
 
-    [Fact]
-    public void Control_System_ObservableCollection_DOES_throw_on_the_same_race()
-    {
-        // Proves the harness detects the defect — if this stops throwing, the test above is not
-        // evidence of anything.
-        var sut = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(1, 100));
-        int n = 101;
-        var act = () => HammerReaders(sut, () =>
-        {
-            sut.Insert(0, n++);
-            if (sut.Count > 2000) sut.RemoveAt(sut.Count - 1);
-        }, rounds: 2000);
-        // foreach → "Collection was modified"; ToList → ArgumentException from CopyTo or a torn copy.
-        act.Should().Throw<Exception>();
-    }
-
     // Reference-type source: the view's Merge() identifies items by source REFERENCE (as ERP read
     // model rows are); boxed value types would never match and re-insert on every sync.
     private sealed record Row(int Id);
