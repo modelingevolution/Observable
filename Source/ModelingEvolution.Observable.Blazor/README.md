@@ -27,7 +27,8 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
   tolerant index walk as `All`; a stale read is corrected by the notification that follows.
 - `Filter` is honoured; the scroll height counts only the matching items.
 - `EmptyContent` behaves as in `All` (shown when the source has no items).
-- Virtualize renders at most 100 rows (plus 3 overscan above and below) however tall the viewport.
+- The list renders at most 100 rows plus `OverscanCount` rows above and below the viewport (default 3), however tall the viewport.
+  Over a server round trip a fast scroll outruns 3: a long list on a Blazor Server circuit sets about one viewport of rows.
 
 ## Identity: rows are keyed by `Id`
 
