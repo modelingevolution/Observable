@@ -144,7 +144,7 @@ else
     [Parameter]
     public IReadOnlyList<TItem> ItemSource
     {
-        get => _itemSource;
+        get => _itemSource ?? Array.Empty<TItem>();
         set
         {
             if (Equals(_itemSource, value)) return;
