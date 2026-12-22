@@ -72,10 +72,14 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     [Parameter, EditorRequired]
     public IReadOnlyList<TItem> Items { get; set; } = default!;
 
-    // The copy's parameters as constants (no caller sets them): the items drawn above and below the viewport, the
-    // spacers' tag, the most items drawn (beside the overscan) whatever height the viewport reports.
-    private const int OverscanCount = 3;
+    /// <summary>
+    /// Gets or sets how many items are drawn beyond the viewport on EACH side (default 3), clamped at the list's ends. Measure it for
+    /// your list.
+    /// </summary>
+    [Parameter]
+    public int OverscanCount { get; set; } = 3;
 
+    // The spacers' tag and the most items drawn (beside the overscan) whatever height the viewport reports: constants, no caller sets them.
     private const string SpacerElement = "div";
 
     private const int MaxItemCount = 100;

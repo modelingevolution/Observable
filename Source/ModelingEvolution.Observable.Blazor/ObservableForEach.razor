@@ -12,7 +12,7 @@ else if (Mode == ObservableForEachMode.Virtualized)
 {
     @* OUR OWN virtualized list: items that know their height (IVirtualItem) are laid out by the exact sum of their
        heights; ScrollToIndexAsync lands exactly. The same keyed / observed item bodies as below. *@
-    <VirtualizedList @ref="_list" TItem="TItem" Items="ItemSource" Context="item">
+    <VirtualizedList @ref="_list" TItem="TItem" Items="ItemSource" OverscanCount="OverscanCount" Context="item">
         @if (IsNotifyPropertyChangedEnabled)
         {
             if (_rowKey is null)
@@ -80,6 +80,13 @@ else
     /// </summary>
     [Parameter]
     public ObservableForEachMode Mode { get; set; } = ObservableForEachMode.All;
+
+    /// <summary>
+    /// <see cref="ObservableForEachMode.Virtualized"/> only: the items drawn beyond the viewport on each side (default 3), clamped at the
+    /// list's ends. Measure it for your list.
+    /// </summary>
+    [Parameter]
+    public int OverscanCount { get; set; } = 3;
 
     [Parameter]
     public RenderFragment<TItem> ChildContent { get; set; } = default!;
