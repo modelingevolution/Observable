@@ -49,7 +49,7 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
         => _items = ImmutableList.CreateRange(list ?? throw new ArgumentNullException(nameof(list)));
 
     /// <summary>The current immutable snapshot. Any member that reads takes this reference once.</summary>
-    protected ImmutableList<T> Items => Volatile.Read(ref _items);
+    protected internal ImmutableList<T> Items => Volatile.Read(ref _items);
 
     // List<T>(IEnumerable) / LINQ ToList() / ToArray() detect ICollection<T> and do TWO reads:
     // Count (to size the buffer) then CopyTo. Between them a writer can publish a new tree, and

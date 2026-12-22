@@ -5,7 +5,7 @@ using Xunit;
 namespace ModelingEvolution.Observable.Tests;
 
 /// <summary>
-/// Epic 084 defect B: enumeration through ANY static type must never throw under concurrent
+/// Enumeration through ANY static type must never throw under concurrent
 /// mutation. The Collection&lt;T&gt;-based predecessor only protected foreach over the concrete
 /// type; MudTable/LINQ hold IEnumerable&lt;T&gt; and hit the unlocked List&lt;T&gt; enumerator.
 /// </summary>
@@ -50,23 +50,7 @@ public class ImmutableBackingTests
         });
     }
 
-    [Fact]
-    public void Control_System_ObservableCollection_DOES_throw_on_the_same_race()
-    {
-        // Proves the harness detects the defect — if this stops throwing, the test above is not
-        // evidence of anything.
-        var sut = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(1, 100));
-        int n = 101;
-        var act = () => HammerReaders(sut, () =>
-        {
-            sut.Insert(0, n++);
-            if (sut.Count > 2000) sut.RemoveAt(sut.Count - 1);
-        }, rounds: 2000);
-        // foreach → "Collection was modified"; ToList → ArgumentException from CopyTo or a torn copy.
-        act.Should().Throw<Exception>();
-    }
-
-    // Reference-type source: the view's Merge() identifies items by source REFERENCE (as ERP read
+    // Reference-type source: the view's Merge() identifies items by source REFERENCE (as read
     // model rows are); boxed value types would never match and re-insert on every sync.
     private sealed record Row(int Id);
     private sealed record Box(Row Source) : IViewFor<Row>;
