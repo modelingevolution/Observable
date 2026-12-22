@@ -189,3 +189,51 @@ for (const navigate of [false, true]) {
     });
   });
 }
+
+// One public scroll request after each edit. Only the initial position is set by the test.
+for (const count of [1003, 402]) {
+  const middle = Math.floor(count / 2);
+  const fromMiddle = (middle - 3) * 48;
+  for (const [action, start, index, edge] of [
+    ['Append', 0, count, 304],
+    ['Insert in middle', fromMiddle, middle, 144],
+    ['Insert in middle', 0, middle, 304],
+    ['Insert after first', fromMiddle, 1, 0],
+  ]) {
+    test(`${count} rows, ${action} from ${start} and scroll once`, async ({ page }) => {
+      await page.route('https://fonts.googleapis.com/**', route => route.abort());
+      await page.goto('/virtualized/scroll?short=' + (count === 402));
+      const list = page.getByTestId('list');
+      await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(count * 48);
+      if (start) {
+        await list.evaluate((el, y) => { el.scrollTop = y; }, start);
+        await expect(list.locator(`[data-id="${middle}"]`)).toBeInViewport({ ratio: 1 });
+      }
+      expect(await list.evaluate(el => el.scrollTop)).toBe(start);
+
+      // Read layout as rows change, even if the matching spacers arrive before the next paint.
+      await list.evaluate(el => {
+        window.samples = [];
+        const measure = () => window.samples.push({
+          rows: el.querySelectorAll('[data-id]').length, top: el.scrollTop, max: el.scrollHeight - el.clientHeight,
+          before: el.firstElementChild.offsetHeight, after: el.lastElementChild.offsetHeight,
+        });
+        measure();
+        new MutationObserver(measure).observe(el, { childList: true, attributes: true, subtree: true });
+      });
+      await click(page, action);
+      const id = count + 1;
+      await expect(page.locator('output')).toHaveText(String(id));
+      const actual = await list.evaluate((el, id) => {
+        const rect = el.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+        const origin = el.getBoundingClientRect().top;
+        return {
+          top: el.scrollTop, max: el.scrollHeight - el.clientHeight, height: el.clientHeight,
+          row: rect ? [rect.top - origin, rect.bottom - origin] : null,
+        };
+      }, id);
+      console.log(JSON.stringify({ count, action, start, id, actual, samples: await page.evaluate(() => window.samples) }));
+      expect(actual).toEqual({ top: index * 48 - edge, max: id * 48 - 352, height: 352, row: [edge, edge + 48] });
+    });
+  }
+}
