@@ -5,7 +5,7 @@ using Xunit;
 namespace ModelingEvolution.Observable.Tests;
 
 /// <summary>
-/// Epic 084 defect B: enumeration through ANY static type must never throw under concurrent
+/// Enumeration through ANY static type must never throw under concurrent
 /// mutation. The Collection&lt;T&gt;-based predecessor only protected foreach over the concrete
 /// type; MudTable/LINQ hold IEnumerable&lt;T&gt; and hit the unlocked List&lt;T&gt; enumerator.
 /// </summary>
@@ -50,7 +50,7 @@ public class ImmutableBackingTests
         });
     }
 
-    // Reference-type source: the view's Merge() identifies items by source REFERENCE (as ERP read
+    // Reference-type source: the view's Merge() identifies items by source REFERENCE (as read
     // model rows are); boxed value types would never match and re-insert on every sync.
     private sealed record Row(int Id);
     private sealed record Box(Row Source) : IViewFor<Row>;
