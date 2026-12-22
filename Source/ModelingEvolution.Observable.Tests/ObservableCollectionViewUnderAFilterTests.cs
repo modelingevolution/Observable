@@ -277,6 +277,68 @@ public class ObservableCollectionViewUnderAFilterTests
         Shown().Should().Be("a x c d e y");
     }
 
+    public static TheoryData<string, string, string> AfterAFailure()
+    {
+        var rows = new TheoryData<string, string, string>();
+        foreach (var failing in (string[])["filter", "converter"])
+        {
+            rows.Add(failing, "add at the end", "a x c y");
+            rows.Add(failing, "remove the last", "a x");
+            rows.Add(failing, "another filter", "a x b");
+            rows.Add(failing, "another filter, add at the end", "a x b y");
+            rows.Add(failing, "clear, add at the end", "y");
+        }
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(AfterAFailure))]
+    public void After_a_filter_or_a_converter_failed_on_an_added_step_the_next_change_shows_the_program_as_it_is(string failing, string then, string shown)
+    {
+        // Given: "x" is added, and the filter or the converter throws on it.
+        var fails = true;
+        var program = new ObservableCollection<Step>(new List<Step> { new("a"), new("b"), new("c") });
+        StepRow Convert(Step s) => fails && failing == "converter" && s.Name == "x" ? throw new InvalidOperationException("no row") : new StepRow(s);
+        using var rows = new ObservableCollectionView<StepRow, Step>(Convert, program);
+        rows.Filter = r => fails && failing == "filter" && r.Source.Name == "x" ? throw new InvalidOperationException("no answer") : r.Source.Name != "b";
+        program.Invoking(p => p.Insert(1, new Step("x"))).Should().Throw<InvalidOperationException>();
+        fails = false;
+
+        // When
+        foreach (var change in then.Split(", "))
+        {
+            if (change == "add at the end") program.Add(new Step("y"));
+            else if (change == "remove the last") program.RemoveAt(program.Count - 1);
+            else if (change == "clear") program.Clear();
+            else rows.Filter = r => r.Source.Name != "c";
+        }
+
+        // Then
+        string.Join(' ', rows.Select(r => r.Source.Name)).Should().Be(shown);
+    }
+
+    [Fact]
+    public void A_filter_set_before_the_view_has_heard_of_a_change_shows_it_once()
+    {
+        ObservableCollectionView<StepRow, Step>? rows = null;
+        var fails = true;
+        var program = new ObservableCollection<Step>(new List<Step> { new("a"), new("b") });
+        // Listens before the view does: the source has the step already, the view is told of it afterwards.
+        ((INotifyCollectionChanged)program).CollectionChanged += (_, _) =>
+        {
+            if (!fails) rows!.Filter = r => r.Source.Name != "b";
+        };
+        rows = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program);
+        rows.Filter = r => fails && r.Source.Name == "x" ? throw new InvalidOperationException("no answer") : true;
+        program.Invoking(p => p.Add(new Step("x"))).Should().Throw<InvalidOperationException>();
+        fails = false;
+
+        program.Add(new Step("y"));
+
+        rows.Select(r => r.Source.Name).Should().Equal("a", "x", "y");
+        rows.Dispose();
+    }
+
     [Fact]
     public void A_step_added_to_a_sorted_list_stands_after_its_equals_before_it_in_the_program()
     {
