@@ -134,7 +134,7 @@ public class ObservableCollectionViewUnderAFilterTests
         var sorted = false;
         ((INotifyCollectionChanged)_rows).CollectionChanged += (_, e) =>
         {
-            if (e.Action == NotifyCollectionChangedAction.Reset) screen.Clear();
+            if (e.Action == NotifyCollectionChangedAction.Reset) screen = _rows.ToList();
             if (e.OldItems is { } gone) screen.RemoveRange(e.OldStartingIndex, gone.Count);
             if (e.NewItems is { } come) screen.InsertRange(e.NewStartingIndex, come.Cast<StepRow>());
         };
@@ -320,6 +320,12 @@ public class ObservableCollectionViewUnderAFilterTests
     private sealed class Said : System.Collections.ObjectModel.ObservableCollection<Step>
     {
         public void Reset() => OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+
+        public void ResetInReverse()
+        {
+            ((List<Step>)Items).Reverse();
+            Reset();
+        }
     }
 
     [Fact]
@@ -357,6 +363,38 @@ public class ObservableCollectionViewUnderAFilterTests
 
         rows.Select(r => r.Source.Name).Should().Equal("a", "x", "y");
         rows.Dispose();
+    }
+
+    [Fact]
+    public void An_order_set_or_removed_is_said_once_for_the_whole_list_and_keeps_the_rows()
+    {
+        var rows = _rows.ToList();
+
+        _rows.SortBy(r => r.Source.Name, descending: true);
+
+        _rows.Should().Equal(Enumerable.Reverse(rows), ReferenceEquals, "the same rows, in the order set, b still folded away");
+        _said.Should().Equal("Reset -1");
+
+        _said.Clear();
+        _rows.Comparer = null!;
+
+        _rows.Should().Equal(rows, ReferenceEquals, "the same rows, in the program's order");
+        _said.Should().Equal("Reset -1");
+    }
+
+    [Fact]
+    public void A_reset_of_the_source_is_said_once_for_the_whole_list_and_keeps_the_rows()
+    {
+        var program = new Said { new("a"), new("b") { Folded = true }, new("c"), new("d") };
+        using var view = new ObservableCollectionView<StepRow, Step>(s => new StepRow(s), program) { Filter = r => !r.Source.Folded };
+        var rows = view.ToList();
+        var said = new List<NotifyCollectionChangedAction>();
+        view.CollectionChanged += (_, e) => said.Add(e.Action);
+
+        program.ResetInReverse();
+
+        view.Should().Equal(Enumerable.Reverse(rows), ReferenceEquals, "the same rows, in the program's new order");
+        said.Should().Equal(NotifyCollectionChangedAction.Reset);
     }
 
     [Fact]

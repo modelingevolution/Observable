@@ -204,6 +204,19 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
         }
     }
 
+    /// <summary>Holds these items instead, and says one reset.</summary>
+    internal void ResetTo(IEnumerable<T> items)
+    {
+        lock (_writeGate)
+        {
+            CheckReentrancy();
+            Publish(ImmutableList.CreateRange(items));
+            OnCountPropertyChanged();
+            OnIndexerPropertyChanged();
+            OnCollectionReset();
+        }
+    }
+
     protected virtual void RemoveItem(int index)
     {
         lock (_writeGate)

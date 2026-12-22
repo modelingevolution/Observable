@@ -12,8 +12,8 @@ namespace ModelingEvolution.Observable;
 /// A source item is identified by reference; a value-type source item by value equality.
 /// The view shows the source's order under a filter too: an item inserted, moved or replaced in the source stands at its own place among the
 /// visible items, and a source reset keeps the filter.
-/// A source notice is applied as it is said: one item's notice runs the filter for that item and says one change. Only a filter, a comparer and a
-/// source reset compare the whole list.
+/// A source notice is applied as it is said: one item's notice runs the filter for that item and says one change. Another filter says what comes and
+/// goes, row by row; another comparer and a source reset say one reset.
 /// </summary>
 /// <typeparam name="TDst">The destination (view-model) item type, must implement <see cref="IViewFor{TSrc}"/> and <see cref="IEquatable{TDst}"/>.</typeparam>
 /// <typeparam name="TSrc">The source item type.</typeparam>
@@ -67,7 +67,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         {
             // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
             source.CollectionChanged += OnSourceChanged;
-            CompareAll();
+            ShowAll();
         }
         _filtered.CollectionChanged += (_, e) =>
         {
@@ -88,7 +88,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         set => Change(() =>
         {
             _filter = value;
-            CompareAll();
+            ShowAll(inPlace: true);
         });
     }
 
@@ -102,7 +102,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         set => Change(() =>
         {
             _comparer = value;
-            CompareAll();
+            ShowAll();
         });
     }
 
@@ -162,7 +162,7 @@ public class ObservableCollectionView<TDst, TSrc> :
         if (known) return;
         bool whole = _outOfStep;
         _outOfStep = true;   // until the notice is through: a filter or a converter may throw
-        if (whole || !Apply(e)) CompareAll();
+        if (whole || !Apply(e)) ShowAll();
         _outOfStep = false;
     }
 
@@ -300,9 +300,10 @@ public class ObservableCollectionView<TDst, TSrc> :
         _nothingHeard = true;
     }
 
-    // The filter is asked for every row, and the view is brought to the rows that pass, in the source's order (the comparer's when one is set), in
-    // place: a row that stays is not touched; one that comes, goes or moves is one notice. The source is read first when the view is out of step.
-    private void CompareAll()
+    // The filter is asked for every row, and the rows that pass are shown in the source's order (the comparer's when one is set): as one new list and
+    // one reset, or in place, where a row that stays is not touched and one that comes, goes or moves is one notice. The source is read first when
+    // the view is out of step.
+    private void ShowAll(bool inPlace = false)
     {
         if (_outOfStep) ReadSource();
         _outOfStep = true;   // until it is through
@@ -314,7 +315,8 @@ public class ObservableCollectionView<TDst, TSrc> :
             if (slot.Shown) target.Add(slot.Kept.Row);
         }
         if (_comparer != null) target = target.OrderBy(x => x, _comparer).ToList();
-        if (target.Count > 0) SyncFiltered(target);
+        if (!inPlace) _filtered.ResetTo(target);
+        else if (target.Count > 0) SyncFiltered(target);
         else if (ShownCount > 0) _filtered.Clear();
         _outOfStep = false;
     }
