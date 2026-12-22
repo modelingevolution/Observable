@@ -15,11 +15,11 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
 ```
 
 - `Mode="ObservableForEachMode.All"` (the default) renders every item, exactly as before.
-- `Virtualized` uses ASP.NET Core's own `Virtualize<TItem>`; no script of this library is involved.
+- `Virtualized` uses this library's own list (`VirtualizedList`, with its script `virtualization.js`).
   Each row is wrapped as in `All` (`Observable` per item, keyed by `Key` or `Id`), so an item's property
   change redraws only that row.
 - The list needs a scroll container: an ancestor with a fixed height and `overflow-y: auto` (or the page).
-  Virtualize sizes the spacers from the average row height, so rows of about equal height scroll best.
+  The item type must be an `IVirtualItem` (it knows its height): the rows not drawn are laid out by the exact sum of their heights.
 - Every `CollectionChanged` of the source reloads the visible window, and so does a new `ItemSource`
   or `Filter`. Tested from a thread other than the renderer's: Replace (`list[i] = x`), Add, Remove,
   Move, and 3000 mixed changes during scrolling, without an exception and with the right rows once
