@@ -73,6 +73,103 @@ public class ObservableCollectionViewUnderAFilterTests
     }
 
     [Fact]
+    public void A_step_moved_inside_the_fold_or_past_a_folded_one_says_nothing()
+    {
+        _program.Move(1, 4);
+        _program.Move(4, 1);
+        _program.Move(0, 1);
+
+        Shown().Should().Be("a c d e");
+        _said.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Another_steps_change_finds_its_place_by_what_is_shown_not_by_what_the_filter_would_say_now()
+    {
+        _program[0].Folded = true;   // the filter is not set again yet: a is still shown
+
+        _program.RemoveAt(3);
+        _program.Insert(3, new Step("D"));
+
+        Shown().Should().Be("a c D e");
+        _said.Should().Equal("Remove 2", "Add 2");
+    }
+
+    [Fact]
+    public void The_last_shown_step_goes_while_folded_ones_remain_and_a_new_one_stands_alone()
+    {
+        for (var i = 0; i < 4; i++) _program.RemoveAt(i == 0 ? 0 : 1);
+        Shown().Should().BeEmpty("only b is left, folded");
+
+        _program.Add(new Step("f"));
+
+        Shown().Should().Be("f");
+        _program.Select(s => s.Name).Should().Equal("b", "f");
+    }
+
+    [Fact]
+    public void A_screen_that_changes_the_program_while_it_is_told_of_a_fold_ends_with_the_program_as_it_is()
+    {
+        NotifyCollectionChangedEventHandler? once = null;
+        once = (_, _) =>
+        {
+            ((INotifyCollectionChanged)_rows).CollectionChanged -= once;
+            _program[4] = new Step("E");
+        };
+        ((INotifyCollectionChanged)_rows).CollectionChanged += once;
+
+        _rows.Filter = r => r.Source.Name is not "c" and not "b";
+
+        Shown().Should().Be("a d E");
+    }
+
+    /// <summary>Any mix of edits, folds and orders: the view is the program filtered and sorted, and a screen that only follows what it is told
+    /// holds the same rows.</summary>
+    [Theory]
+    [InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5), InlineData(6), InlineData(7), InlineData(8)]
+    public void After_any_mix_of_changes_the_view_and_a_screen_that_follows_it_hold_the_right_rows(int seed)
+    {
+        var random = new Random(seed);
+        var screen = _rows.ToList();
+        var sorted = false;
+        ((INotifyCollectionChanged)_rows).CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset) screen.Clear();
+            if (e.OldItems is { } gone) screen.RemoveRange(e.OldStartingIndex, gone.Count);
+            if (e.NewItems is { } come) screen.InsertRange(e.NewStartingIndex, come.Cast<StepRow>());
+        };
+        for (var i = 0; i < 1500; i++)
+        {
+            var count = _program.Count;
+            var at = count == 0 ? 0 : random.Next(count);
+            var step = new Step($"{(char)('a' + random.Next(6))}{i}") { Folded = random.Next(3) == 0 };
+            switch (random.Next(count == 0 ? 1 : 10))
+            {
+                case 0 or 1 or 2: _program.Insert(random.Next(count + 1), step); break;
+                case 3 or 4: _program.RemoveAt(at); break;
+                case 5: _program.Move(at, random.Next(count)); break;
+                case 6: _program[at] = step; break;
+                case 7:
+                    _program[at].Folded = !_program[at].Folded;
+                    _program[at] = _program[at];
+                    break;
+                case 8:
+                    for (var k = 0; k < count; k++) _program[k].Folded = random.Next(3) == 0;
+                    _rows.Filter = r => !r.Source.Folded;
+                    break;
+                default:
+                    if (random.Next(20) == 0) _program.Clear();
+                    sorted = !sorted;
+                    _rows.Comparer = sorted ? Comparer<StepRow>.Create((x, y) => x.Source.Name[0].CompareTo(y.Source.Name[0])) : null!;
+                    break;
+            }
+            var right = _program.Where(s => !s.Folded);
+            _rows.Select(r => r.Source).Should().Equal(sorted ? right.OrderBy(s => s.Name[0]) : right, "change {0}", i);
+            screen.Should().Equal(_rows, ReferenceEquals, "what was said adds up to the view, change {0}", i);
+        }
+    }
+
+    [Fact]
     public void A_step_replaced_is_replaced_at_its_place()
     {
         _program[3] = new Step("D");

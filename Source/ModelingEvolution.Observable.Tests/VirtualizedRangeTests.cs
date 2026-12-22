@@ -137,6 +137,25 @@ public class VirtualizedRangeTests
     }
 
     [Fact]
+    public async Task A_scroll_asked_before_the_script_has_loaded_is_done_when_it_has()
+    {
+        using var ctx = Context(out var module);
+        var init = module.SetupVoid("init", _ => true);   // left unanswered: the script is still loading
+        var cut = Render(ctx, Rows(1001));
+        var list = cut.FindComponent<ModelingEvolution.Observable.Blazor.Virtualization.VirtualizedList<Row>>().Instance;
+
+        var early = cut.InvokeAsync(() => list.ScrollToIndexAsync(500));
+        var last = cut.InvokeAsync(() => list.ScrollToIndexAsync(600));
+        await early.WaitAsync(TimeSpan.FromSeconds(5));
+        last.IsCompleted.Should().BeFalse("the row is not in view yet");
+        init.SetVoidResult();
+        await last.WaitAsync(TimeSpan.FromSeconds(5));
+
+        module.Invocations.Where(i => i.Identifier == "scrollToIndex").Should().ContainSingle("the last asked wins")
+            .Which.Arguments.Skip(1).Should().Equal([600, "nearest"]);
+    }
+
+    [Fact]
     public async Task ScrollToIndex_a_second_call_completes_the_first_the_last_asked_wins()
     {
         using var ctx = Context(out var module);

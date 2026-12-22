@@ -43,6 +43,9 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     // The scroll call waiting for its range (THE LAST ASKED: a newer call completes and replaces it); null when none waits.
     private TaskCompletionSource? _scrolling;
 
+    // Completed when the script is there, or when the list is gone: a scroll asked earlier waits for it.
+    private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private bool _disposed;
 
     // The items whose changes are followed, the heights the browser starts from, and the changes said since, sent after the next render.
@@ -87,17 +90,18 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     /// <summary>
     /// Brings the item at <paramref name="index"/> into view: the script scrolls at once (the offset from the heights it holds) and asks for that
     /// window's rows. The task completes when that range is answered; a second call completes the first (the last asked wins); a dispose completes
-    /// a waiting call quietly; a call after dispose, or for an index outside the list, returns at once.
+    /// a waiting call quietly; a call after dispose, or for an index outside the list, returns at once. Asked before the script has loaded, it waits for it.
     /// </summary>
     public async Task ScrollToIndexAsync(int index, ScrollAlign align = ScrollAlign.Nearest)
     {
-        if (_disposed || _jsInterop is null || index < 0 || index >= (Items?.Count ?? 0)) return;
+        if (_disposed || index < 0 || index >= (Items?.Count ?? 0)) return;
         _scrolling?.TrySetResult();
         var mine = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _scrolling = mine;
+        if (_jsInterop is null) await Task.WhenAny(_loaded.Task, mine.Task);
         await SendChangesAsync();   // the script scrolls over the items as they are, not as they were
-        if (_disposed || !ReferenceEquals(_scrolling, mine)) return;
-        var scrolled = _jsInterop.ScrollToIndexAsync(index, align).AsTask();
+        if (_disposed || !ReferenceEquals(_scrolling, mine) || _jsInterop is not { } interop) return;
+        var scrolled = interop.ScrollToIndexAsync(index, align).AsTask();
         await Task.WhenAny(scrolled, mine.Task).ConfigureAwait(false);
         // A circuit that is gone ends the call quietly, as a dispose does.
         if (scrolled.IsFaulted && scrolled.Exception?.InnerException is not (JSDisconnectedException or ObjectDisposedException))
@@ -193,6 +197,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
             if (_disposed) await interop.DisposeAsync();   // disposed while the script loaded
         }
         await SendChangesAsync();
+        if (firstRender) _loaded.TrySetResult();
     }
 
     // What the items said since the last send, in one call. Before the script is there nothing is taken: it stays for the send after the init.
@@ -273,6 +278,7 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         _disposed = true;
         if (_items is { Collection: { } collection } start) collection.CollectionChanged -= start.OnChanged;
         _scrolling?.TrySetResult();
+        _loaded.TrySetResult();
         if (_jsInterop != null)
         {
             await _jsInterop.DisposeAsync();
