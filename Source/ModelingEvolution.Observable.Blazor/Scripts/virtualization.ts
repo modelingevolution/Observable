@@ -8,8 +8,9 @@
 // browser holds the rows' heights as RUNS, computes the window and the spacers itself, and asks the server for a RANGE
 // of rows, one request in flight, the newest replacing a pending one. The framework asked the server on every spacer notice.
 
-// The .NET helper object is opaque here: it has invokeMethodAsync and dispose.
+// Blazor creates a fresh wrapper per interop call. Its .NET object ID stays the same.
 interface DotNetObject {
+  readonly _id: number;
   invokeMethodAsync(methodName: string, ...args: unknown[]): Promise<unknown>;
   dispose(): void;
 }
@@ -116,7 +117,7 @@ interface ListState {
   observers: { intersection: IntersectionObserver; before: MutationObserver; after: MutationObserver };
 }
 
-const lists = new Map<DotNetObject, ListState>();
+const lists = new Map<number, ListState>();
 
 function findClosestScrollContainer(element: HTMLElement | null): HTMLElement | null {
   // If we recurse up as far as body or the document root, return null so that the
@@ -199,7 +200,7 @@ export function init(dotNetHelper: DotNetObject, spacerBefore: HTMLElement, spac
     rendered, asked: rendered, inFlight: false, pending: null, waiters: [],
     observers: { intersection, before: reobserve(spacerBefore), after: reobserve(spacerAfter) },
   };
-  lists.set(dotNetHelper, state);
+  lists.set(dotNetHelper._id, state);
   // The window counts as asked when the first paint drew it: nothing is asked until it changes. A list that starts scrolled past it asks.
   const inView = viewportWindow(state);
   if (inView.first >= rendered.first && inView.first + inView.count <= rendered.first + rendered.count) state.asked = inView;
@@ -228,7 +229,7 @@ function setSpacers(state: ListState, range: Range): void {
 
 // Asks for the window the viewport now needs: when its indices changed, or always (a diff touched the window).
 function askWindow(dotNetHelper: DotNetObject, always: boolean): void {
-  const state = lists.get(dotNetHelper);
+  const state = lists.get(dotNetHelper._id);
   if (!state) return;
   const range = viewportWindow(state);
   if (!always && range.first === state.asked.first && range.count === state.asked.count) return;
@@ -249,7 +250,7 @@ function send(dotNetHelper: DotNetObject, state: ListState, range: Range): void 
 }
 
 function answered(dotNetHelper: DotNetObject, rendered: Range | null): void {
-  const state = lists.get(dotNetHelper);
+  const state = lists.get(dotNetHelper._id);
   if (!state) return;   // disposed: the pending ask is dropped, nothing is sent
   state.inFlight = false;
   if (rendered) {
@@ -270,7 +271,7 @@ export interface Splice { at: number; remove: number; insert: number[]; }
  * a change that touches the rows in the page (by index, or a height at unchanged indices) asks for the window again.
  */
 export function diff(dotNetHelper: DotNetObject, splices: Splice[]): void {
-  const state = lists.get(dotNetHelper);
+  const state = lists.get(dotNetHelper._id);
   if (!state) return;
   let touched = false;
   for (let i = 0; i < splices.length; i++) {
@@ -288,7 +289,7 @@ export function diff(dotNetHelper: DotNetObject, splices: Splice[]): void {
  * nearest edge; 'center': centred), at once, then asks for that window. Resolved when the range asked is answered.
  */
 export function scrollToIndex(dotNetHelper: DotNetObject, index: number, align: string): Promise<void> {
-  const state = lists.get(dotNetHelper);
+  const state = lists.get(dotNetHelper._id);
   if (!state || !state.spacerBefore.isConnected) return Promise.resolve();
   const container = state.scroller;
   const viewTop = container === document.documentElement || container === document.scrollingElement ? 0 : container.getBoundingClientRect().top;
@@ -308,13 +309,13 @@ export function scrollToIndex(dotNetHelper: DotNetObject, index: number, align: 
 }
 
 export function dispose(dotNetHelper: DotNetObject): void {
-  const state = lists.get(dotNetHelper);
+  const state = lists.get(dotNetHelper._id);
   if (state) {
     state.observers.intersection.disconnect();
     state.observers.before.disconnect();
     state.observers.after.disconnect();
     for (const done of state.waiters.splice(0)) done();   // a waiting scroll completes quietly
-    lists.delete(dotNetHelper);
+    lists.delete(dotNetHelper._id);
   }
 
   // Always dispose the dotNetHelper to release the DotNetObjectReference,
