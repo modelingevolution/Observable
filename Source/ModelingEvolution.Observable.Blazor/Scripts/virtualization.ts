@@ -113,7 +113,7 @@ interface ListState {
   asked: Range;               // the last range asked (the first paint's at init)
   inFlight: boolean;
   pending: Range | null;      // ONE slot: the newest ask waiting for the answer in flight
-  followTo?: number;          // scroll position requested by an append until its rows and spacers agree
+  scrollTarget?: number;      // requested position until the rows and spacers agree
   waiters: (() => void)[];    // scrollToIndex calls waiting for the next answer
   observers: { intersection: IntersectionObserver; before: MutationObserver; after: MutationObserver };
 }
@@ -171,6 +171,8 @@ export function init(dotNetHelper: DotNetObject, spacerBefore: HTMLElement, spac
   }
 
   const intersection = new IntersectionObserver(entries => {
+    // A temporary clamp between the rows and spacers is not a request for a different window.
+    if (state.inFlight && clampedTarget(state) !== undefined) return;
     if (entries.some(e => e.isIntersecting)) askWindow(dotNetHelper, false);
   }, { root: scrollContainer, rootMargin: `${rootMargin}px` });
   intersection.observe(spacerBefore);
@@ -254,23 +256,26 @@ function send(dotNetHelper: DotNetObject, state: ListState, range: Range): void 
     () => answered(dotNetHelper, null));
 }
 
+// A shorter set of rows can lower the scroll limit until the spacers catch up.
+// Only restore the target if the reader is still at that temporary limit.
+function clampedTarget({ scroller, scrollTarget }: ListState): number | undefined {
+  if (scrollTarget !== undefined && scroller.scrollTop < scrollTarget &&
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight) return scrollTarget;
+}
+
 function answered(dotNetHelper: DotNetObject, rendered: Range | null): void {
   const state = lists.get(dotNetHelper._id);
   if (!state) return;   // disposed: the pending ask is dropped, nothing is sent
   state.inFlight = false;
   if (rendered) {
-    // The new rows can be shorter than the ones they replaced. With the old spacers still in place
-    // the browser can clamp the scroll. Restore it only if the reader is still at that temporary limit.
-    const { scroller, followTo } = state;
-    const clamped = followTo !== undefined && scroller.scrollTop < followTo &&
-      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight;
+    const target = clampedTarget(state);
     state.rendered = rendered;
     setSpacers(state, rendered);   // from the range the answer SAYS it rendered: never ahead of the rows in the page
-    if (clamped) scroller.scrollTop = followTo;
+    if (target !== undefined) state.scroller.scrollTop = target;
   }
   const next = state.pending;
   state.pending = null;
-  if (!next) state.followTo = undefined;
+  if (!next) state.scrollTarget = undefined;
   if (next) send(dotNetHelper, state, next);
   else for (const done of state.waiters.splice(0)) done();
 }
@@ -296,15 +301,15 @@ export function diff(dotNetHelper: DotNetObject, splices: Splice[]): void {
     touched ||= at < state.rendered.first + state.rendered.count && at + Math.max(remove, rowCount(inserted)) >= state.rendered.first;
   }
   const total = setSpacers(state, state.rendered);
-  state.followTo = undefined;
+  state.scrollTarget = undefined;
   if (appended && previous.length) {
     // Test the old last row against the actual viewport once for the whole batch, excluding overscan.
     const { top, height } = viewport(state);
     const end = offsetOf(previous, rowCount(previous));
     const lastHeight = previous[previous.length - 1].height;
     if (lastHeight > 0 && top < end && top + height > end - lastHeight && total > top + height) {
-      state.followTo = state.scroller.scrollTop + total - (top + height);
-      state.scroller.scrollTop = state.followTo;
+      state.scrollTarget = state.scroller.scrollTop + total - (top + height);
+      state.scroller.scrollTop = state.scrollTarget;
     }
   }
   askWindow(dotNetHelper, touched);
@@ -330,6 +335,7 @@ export function scrollToIndex(dotNetHelper: DotNetObject, index: number, align: 
   else if (bottom > at + view) target = bottom - view;
   if (target !== null) container.scrollTop = Math.max(0, target);
   askWindow(dotNetHelper, false);
+  state.scrollTarget = state.inFlight && target !== null ? target : undefined;
   if (!state.inFlight) return Promise.resolve();
   return new Promise<void>(resolve => state.waiters.push(resolve));
 }

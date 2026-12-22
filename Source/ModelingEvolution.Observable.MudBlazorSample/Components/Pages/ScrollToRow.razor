@@ -1,0 +1,49 @@
+@page "/virtualized/scroll"
+@using ModelingEvolution.Observable.Blazor
+
+<PageTitle>Scroll to an inserted row</PageTitle>
+<h1>Scroll to an inserted row</h1>
+<button @onclick="() => Insert(_rows.Count)">Append</button>
+<button @onclick="() => Insert(_rows.Count / 2)">Insert in middle</button>
+<button @onclick="() => Insert(1)">Insert after first</button>
+<output>@_shown</output>
+
+<div style="height: 352px; overflow-y: auto" data-testid="list">
+    <ObservableForEach @ref="_list" ItemSource="_rows" Mode="ObservableForEachMode.Virtualized" OverscanCount="15" Context="row">
+        <div data-id="@row.Id" style="height: @(row.Height)px">Row @row.Id</div>
+    </ObservableForEach>
+</div>
+
+@code {
+    [SupplyParameterFromQuery] private bool Short { get; set; }
+
+    private sealed record Row(int Id) : IVirtualItem
+    {
+        public double Height => 48;
+    }
+
+    private ObservableCollection<Row> _rows = default!;
+    private ObservableForEach<Row> _list = default!;
+    private int? _pending;
+    private int? _shown;
+
+    protected override void OnInitialized()
+        => _rows = new(Enumerable.Range(1, Short ? 402 : 1003).Select(id => new Row(id)));
+
+    private void Insert(int index)
+    {
+        var row = new Row(_rows.Count + 1);
+        if (index == _rows.Count) _rows.Add(row);
+        else _rows.Insert(index, row);
+        _pending = index;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_pending is not int index) return;
+        _pending = null;
+        await _list.ScrollToIndexAsync(index);
+        _shown = _rows[index].Id;
+        StateHasChanged();
+    }
+}
