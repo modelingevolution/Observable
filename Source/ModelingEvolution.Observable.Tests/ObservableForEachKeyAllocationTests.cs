@@ -13,8 +13,8 @@ namespace ModelingEvolution.Observable.Tests;
 /// render. Nobody had measured that, so these tests measure it rather than reason about it.
 ///
 /// Measurement notes, so the numbers are read for what they are:
-///  - allocation is measured with GC.GetTotalAllocatedBytes(precise: true), which is process-wide,
-///    so this class is serialised into its own non-parallel collection;
+///  - full renders use the process-wide GC.GetTotalAllocatedBytes(precise: true), so this class
+///    runs in a non-parallel collection. Box sizes are compared on the selector thread alone;
 ///  - every measurement is warmed up and repeated, and the SPREAD is reported, not one number;
 ///  - assertions are on the SHAPE of the result (value keys allocate more; the difference is on the
 ///    order of one box per item per render), never on an absolute byte count, which would make this
@@ -134,9 +134,18 @@ public class ObservableForEachKeyAllocationTests
         (composed.Median - str.Median).Should().BeGreaterThan(tupleOverhead,
             "building a string key per row costs more than the box it was meant to avoid");
 
-        (boxedInt.Median - boxedTuple.Median).Should().BeInRange(-Rows, Rows,
-            "an (int,int) tuple boxes into the same 24-byte object an int does — the README's " +
-            "composite-key advice costs no more than a plain int key");
+        // Compare the warmed selectors directly so unrelated render allocations cannot affect box sizes.
+        var rows = Rowset(Rows);
+        var keys = new object?[Rows];
+        long SelectorBytes(Func<CardModel, object?> key)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < Rows; i++) keys[i] = key(rows[i]);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        SelectorBytes(TupleKey).Should().Be(SelectorBytes(IntKey),
+            "an (int,int) key and an int key allocate the same size box per row");
     }
 
     [Theory]
