@@ -74,6 +74,8 @@ public class ObservableForEachVirtualizedTests
         {
             change();
             await rendered.Task;
+            // bUnit can signal the parent before applying child edits. Let the dispatcher finish the batch.
+            await cut.InvokeAsync(() => { });
         }
         finally
         {
