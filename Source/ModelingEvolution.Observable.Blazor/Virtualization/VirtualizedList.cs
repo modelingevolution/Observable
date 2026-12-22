@@ -73,9 +73,8 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
     public IReadOnlyList<TItem> Items { get; set; } = default!;
 
     /// <summary>
-    /// Gets or sets how many items are drawn beyond the viewport on EACH side (default 3), clamped at the list's ends. Over a server round
-    /// trip a fast scroll outruns a small overscan and shows the spacer's empty space until the next window arrives: a long list on a
-    /// Blazor Server circuit sets about one viewport of items.
+    /// Gets or sets how many items are drawn beyond the viewport on EACH side (default 3), clamped at the list's ends. Measure it for
+    /// your list.
     /// </summary>
     [Parameter]
     public int OverscanCount { get; set; } = 3;

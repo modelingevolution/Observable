@@ -83,7 +83,7 @@ else
 
     /// <summary>
     /// <see cref="ObservableForEachMode.Virtualized"/> only: the items drawn beyond the viewport on each side (default 3), clamped at the
-    /// list's ends. A long list over a server round trip sets about one viewport of items, so a fast scroll does not show empty space.
+    /// list's ends. Measure it for your list.
     /// </summary>
     [Parameter]
     public int OverscanCount { get; set; } = 3;
