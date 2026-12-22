@@ -285,6 +285,19 @@ public class VirtualizedRangeTests
     }
 
     [Fact]
+    public void A_null_source_starts_empty_and_accepts_a_full_list()
+    {
+        using var ctx = Context(out var module);
+        var cut = Render(ctx, null!);
+        Init(module).Arguments[3].Should().BeEquivalentTo(Array.Empty<double>());
+
+        cut.Render(p => p.Add(x => x.ItemSource, Rows(400)));
+
+        Ids(cut).Take(2).Should().Equal("r0", "r1");
+        Diffs(module).Should().Equal($"at 0 remove {int.MaxValue} insert [-400,48]");
+    }
+
+    [Fact]
     public void Another_list_handed_in_replaces_every_height()
     {
         using var ctx = Context(out var module);

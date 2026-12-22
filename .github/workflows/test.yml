@@ -5,7 +5,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -24,3 +24,13 @@ jobs:
     - name: Script tests
       if: always()
       run: node --test Source/ModelingEvolution.Observable.Tests/Scripts/virtualization.test.mjs
+
+    - name: Build sample
+      run: dotnet build Source/ModelingEvolution.Observable.MudBlazorSample
+
+    - name: Browser tests
+      working-directory: Source/ModelingEvolution.Observable.Tests/Scripts
+      run: |
+        npm install --no-save --no-package-lock @playwright/test@1.56.1
+        npx playwright install --with-deps chromium
+        npx playwright test

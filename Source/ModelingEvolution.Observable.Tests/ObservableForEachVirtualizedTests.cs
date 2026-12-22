@@ -63,6 +63,26 @@ public class ObservableForEachVirtualizedTests
     internal static List<string> RenderedIds<TItem>(IRenderedComponent<ObservableForEach<TItem>> cut)
         => cut.FindAll("div.card").Select(e => e.GetAttribute("data-id")!).ToList();
 
+    // Subscribe before the off-renderer write so even a synchronous render is observed.
+    private static async Task RenderAfterChange(IRenderedComponent<ObservableForEach<CardModel>> cut, Action change)
+    {
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnRendered(object? sender, EventArgs args) => rendered.TrySetResult();
+
+        cut.OnAfterRender += OnRendered;
+        try
+        {
+            change();
+            await rendered.Task;
+            // bUnit can signal the parent before applying child edits. Let the dispatcher finish the batch.
+            await cut.InvokeAsync(() => { });
+        }
+        finally
+        {
+            cut.OnAfterRender -= OnRendered;
+        }
+    }
+
     /// <summary>
     /// Plays the browser (the browser computes the window and asks for it): the script asks for the window with
     /// <paramref name="itemsScrolledPast"/> items above the viewport (0 = the top of the list): the range [itemsScrolledPast, + WindowSize).
@@ -192,7 +212,7 @@ public class ObservableForEachVirtualizedTests
     /// </summary>
     [Theory]
     [MemberData(nameof(ModesAndShapes))]
-    public void ReplaceAtIndex_ShowsTheNewItem_OtherRowsKeepTheirInstance(ObservableForEachMode mode, bool inpc)
+    public async Task ReplaceAtIndex_ShowsTheNewItem_OtherRowsKeepTheirInstance(ObservableForEachMode mode, bool inpc)
     {
         using var ctx = NewContext();
         var source = Items(mode == ObservableForEachMode.All ? WindowSize : 1000);
@@ -206,9 +226,9 @@ public class ObservableForEachVirtualizedTests
 
         var before = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
 
-        source[4] = new CardModel("r4", "replaced");
+        await RenderAfterChange(cut, () => source[4] = new CardModel("r4", "replaced"));
 
-        cut.WaitForAssertion(() => RenderedIds(cut)[4].Should().Be("r4"));
+        RenderedIds(cut)[4].Should().Be("r4");
         RenderedIds(cut).Should().Equal(source.Take(WindowSize).Select(m => m.Name));
         var after = cut.FindAll("div.card").ToDictionary(e => e.GetAttribute("data-id")!, e => e.GetAttribute("data-instance")!);
         before.Keys.Where(id => id != "m4").Should().OnlyContain(id => after[id] == before[id],
@@ -282,19 +302,19 @@ public class ObservableForEachVirtualizedTests
     }
 
     [Fact]
-    public void EmptyContent_ShownWhenSourceEmpties_ItemsBackWhenRefilled()
+    public async Task EmptyContent_ShownWhenSourceEmpties_ItemsBackWhenRefilled()
     {
         using var ctx = NewContext();
         var source = Items(30);
         RenderFragment empty = b => b.AddMarkupContent(0, "<p class=\"empty\">none</p>");
         var cut = RenderVirtualized(ctx, source, emptyContent: empty);
 
-        source.Clear();
-        cut.WaitForAssertion(() => cut.FindAll("p.empty").Should().HaveCount(1));
+        await RenderAfterChange(cut, source.Clear);
+        cut.FindAll("p.empty").Should().HaveCount(1);
         RenderedIds(cut).Should().BeEmpty();
 
-        source.Add(new CardModel("back", "back"));
-        cut.WaitForAssertion(() => RenderedIds(cut).Should().Equal("back"));
+        await RenderAfterChange(cut, () => source.Add(new CardModel("back", "back")));
+        RenderedIds(cut).Should().Equal("back");
         cut.FindAll("p.empty").Should().BeEmpty();
     }
 

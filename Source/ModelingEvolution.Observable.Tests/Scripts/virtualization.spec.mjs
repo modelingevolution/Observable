@@ -1,0 +1,139 @@
+import { test, expect } from '@playwright/test';
+
+const row = id => ({ id, height: [32, 40, 48][id % 3] + (id > 1000 ? 4 : 0) });
+const source = (first = 1) => Array.from({ length: 1000 }, (_, i) => row(first + i));
+const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
+
+async function open(page, navigate, late = false) {
+  // The sample also works offline with system fonts.
+  await page.route('https://fonts.googleapis.com/**', route => route.abort());
+  const path = late ? '/virtualized/late' : '/virtualized';
+  if (navigate) {
+    await page.goto('/');
+    await page.locator('[data-interactive="True" i]').waitFor();
+    const document = await page.evaluateHandle(() => window.document);
+    const navigation = page.getByRole('navigation', { name: 'Virtualized list examples' });
+    const link = late
+      ? navigation.getByRole('link', { name: /virtualized list that loads/i })
+      : navigation.getByRole('heading', { level: 1 }).getByRole('link', { name: /virtualized list with 1,000/i });
+    await link.click();
+    await expect(page).toHaveURL(path);
+    expect(await document.evaluate(original => original === window.document)).toBe(true);
+  } else {
+    await page.goto(path);
+  }
+  return page.getByTestId('list');
+}
+
+// Check the whole drawn range, including overscan, against the expected collection.
+// Both spacers must account for exactly the rows outside that range.
+async function checkList(list, rows) {
+  const offsets = [0];
+  for (const { height } of rows) offsets.push(offsets.at(-1) + height);
+  const total = offsets.at(-1);
+  await expect.poll(() => list.evaluate(el => el.scrollHeight)).toBe(total);
+  const viewport = await list.evaluate(el => el.clientHeight);
+
+  for (const top of [0, offsets[Math.floor(rows.length / 2)], total - viewport]) {
+    await expect(async () => {
+      // The browser can clamp scrollTop while a shorter window replaces the previous rows.
+      await list.evaluate((el, y) => { el.scrollTop = y; }, top);
+      const actual = await list.evaluate(el => ({
+        top: el.scrollTop,
+        before: el.firstElementChild.offsetHeight,
+        after: el.lastElementChild.offsetHeight,
+        rows: Array.from(el.querySelectorAll('[data-id]'), r => ({
+          id: Number(r.dataset.id), height: r.offsetHeight,
+        })),
+      }));
+      expect(actual.top).toBe(top);
+      expect(actual.rows.length).toBeGreaterThan(0);
+      expect(actual.rows.length).toBeLessThan(rows.length);
+      const first = rows.findIndex(r => r.id === actual.rows[0].id);
+      expect(first).toBeGreaterThanOrEqual(0);
+      const end = first + actual.rows.length;
+      expect(actual.rows).toEqual(rows.slice(first, end));
+      expect(actual.before).toBe(offsets[first]);
+      expect(actual.after).toBe(total - offsets[end]);
+      expect(actual.before).toBeLessThanOrEqual(top);
+      expect(offsets[end]).toBeGreaterThanOrEqual(top + viewport);
+    }).toPass();
+  }
+}
+
+for (const navigate of [false, true]) {
+  test.describe(navigate ? 'by navigation' : 'by address', () => {
+    test('mixed heights and scrolling', async ({ page }) => {
+      const list = await open(page, navigate);
+      for (const height of [720, 960]) {
+        await page.setViewportSize({ width: 1280, height });
+        await expect.poll(() => list.evaluate(el => {
+          const padding = parseFloat(getComputedStyle(el.parentElement).paddingBottom);
+          return {
+            bottom: Math.round(el.getBoundingClientRect().bottom + padding),
+            pageHeight: document.scrollingElement.scrollHeight,
+          };
+        })).toEqual({ bottom: height, pageHeight: height });
+        await checkList(list, source());
+      }
+    });
+
+    test('empty first render followed by a full source', async ({ page }) => {
+      await page.addInitScript(() => {
+        const observer = new MutationObserver(() => {
+          const list = document.querySelector('[data-testid="list"]');
+          if (list?.children.length === 2 && !list.querySelector('[data-id]')) {
+            window.emptySpacer = list.firstElementChild;
+          }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
+      const list = await open(page, navigate, true);
+      await checkList(list, source());
+      expect(await list.evaluate(el => el.firstElementChild === window.emptySpacer)).toBe(true);
+    });
+
+    test('another source and a subsequent edit', async ({ page }) => {
+      const list = await open(page, navigate);
+      await checkList(list, source());
+      await click(page, 'Another source');
+      const rows = source(1001);
+      await checkList(list, rows);
+      await click(page, 'Remove first');
+      rows.shift();
+      await checkList(list, rows);
+    });
+
+    test('inserts, removal, move, replacement and height change', async ({ page }) => {
+      const list = await open(page, navigate);
+      const rows = source();
+      await checkList(list, rows);
+      for (const [action, edit] of [
+        ['Add at top', () => rows.unshift(row(1001))],
+        ['Add in middle', () => rows.splice(Math.floor(rows.length / 2), 0, row(1002))],
+        ['Add at end', () => rows.push(row(1003))],
+        ['Remove first', () => rows.shift()],
+        ['Move first to end', () => rows.push(rows.shift())],
+        ['Replace first', () => { rows[0] = row(1004); }],
+        ['Change first visible height', () => { rows[0].height += 16; }],
+      ]) {
+        await test.step(action, async () => {
+          await click(page, action);
+          edit();
+          await checkList(list, rows);
+        });
+      }
+    });
+
+    test('apply and clear the view filter', async ({ page }) => {
+      const list = await open(page, navigate);
+      const rows = source();
+      await checkList(list, rows);
+      await page.getByRole('textbox').fill('7');
+      await click(page, 'Apply filter');
+      await checkList(list, rows.filter(r => String(r.id).includes('7')));
+      await click(page, 'Clear filter');
+      await checkList(list, rows);
+    });
+  });
+}
