@@ -150,6 +150,10 @@ public void InsertSorted(T item, IComparer<T>? comparer = null)
 Filtered view over an `IList<T>` that implements `INotifyCollectionChanged`.
 Supports dynamic `Filter` predicate with automatic `Merge()` on filter change.
 
+Both view types can report a newly visible suffix or an unsorted source range in one `Add` notification.
+Read all entries in `NewItems` starting at `NewStartingIndex`. Forward the original event arguments when
+wrapping a view so listeners can distinguish a source append from rows revealed by a filter.
+
 ## ObservableCollectionView\<TDst, TSrc\>
 
 Transforming + filtering view. Maps `TSrc` to `TDst` (via `IViewFor<TSrc>`)
