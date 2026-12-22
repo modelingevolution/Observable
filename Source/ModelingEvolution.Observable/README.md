@@ -154,3 +154,5 @@ Supports dynamic `Filter` predicate with automatic `Merge()` on filter change.
 
 Transforming + filtering view. Maps `TSrc` to `TDst` (via `IViewFor<TSrc>`)
 with optional filtering. Propagates collection change notifications.
+It follows its source in place, under a filter too: an item added, moved or replaced in the source stands at its own place among the shown ones.
+`Refresh(item)` says a shown item again when something a list reads of it (its height) changed.

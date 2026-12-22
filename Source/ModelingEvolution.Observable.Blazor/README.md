@@ -20,15 +20,13 @@ For a long list (hundreds to thousands of rows) render only the rows near the sc
   change redraws only that row.
 - The list needs a scroll container: an ancestor with a fixed height and `overflow-y: auto` (or the page).
   The item type must be an `IVirtualItem` (it knows its height): the rows not drawn are laid out by the exact sum of their heights.
-- Every `CollectionChanged` of the source reloads the visible window, and so does a new `ItemSource`
-  or `Filter`. Tested from a thread other than the renderer's: Replace (`list[i] = x`), Add, Remove,
-  Move, and 3000 mixed changes during scrolling, without an exception and with the right rows once
-  the changes stop. The window is read by the same
-  tolerant index walk as `All`; a stale read is corrected by the notification that follows.
-- `Filter` is honoured; the scroll height counts only the matching items.
+- The browser holds the rows' heights, works out which rows are near the viewport and asks for them. A change of the source is told to it as
+  what it is (at this row, so many go, these heights come), after the rows are drawn. All the changes one gesture makes are drawn once.
+  Tested with 3000 mixed changes from another thread during scrolling: no exception, and the right rows once the changes stop.
+- `Filter` is not supported here (`NotSupportedException`): give the list a filtered collection (`ObservableCollectionView`).
 - `EmptyContent` behaves as in `All` (shown when the source has no items).
-- The list renders at most 100 rows plus `OverscanCount` rows above and below the viewport (default 3), however tall the viewport.
-  Measure it for your list.
+- The list renders the rows in the viewport and `OverscanCount` rows beyond it on each side (default 3); before the browser has asked, the first
+  100 rows and twice the overscan. Measure the overscan for your list.
 
 ## Identity: rows are keyed by `Id`
 

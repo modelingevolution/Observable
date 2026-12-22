@@ -8,7 +8,7 @@ namespace ModelingEvolution.Observable.Tests;
 /// a filter change, a comparer change or a merge re-uses it, the converter runs once per source item added,
 /// and the kept item is dropped when the source item leaves the source.
 ///
-/// <para>The fault these pin (observed in rocket-welder2): the view re-ran its converter on every filter or
+/// <para>The fault these pin (observed in a consuming application): the view re-ran its converter on every filter or
 /// comparer change, so a row view-model holding state (a command in flight) was replaced by a fresh one after
 /// a search keystroke.</para>
 /// </summary>
@@ -56,7 +56,7 @@ public class ObservableCollectionViewKeepsConvertedItemsTests
         using var view = new ObservableCollectionView<PersonRow, Person>(p => new PersonRow(p), src);
         view.Filter = p => p.Source.Age > 10;
         var bob = new Person("Bob", 40);
-        src.Insert(0, bob); // a filtered view appends it: the view order is no longer the source order
+        src.Insert(0, bob); // under a filter too, at its own place
         var annaRow = RowOf(view, anna);
         var bobRow = RowOf(view, bob);
 
@@ -167,15 +167,14 @@ public class ObservableCollectionViewKeepsConvertedItemsTests
         using (view)
         {
             Collect();
-            raceRow.IsAlive.Should().BeFalse("the merge re-kept a removed item from its stale snapshot; nothing else would ever drop it");
+            raceRow.IsAlive.Should().BeFalse("the removed item's row is dropped when the walk it raced ends");
             GC.KeepAlive(src);
         }
     }
 
     /// <summary>
-    /// Deterministic replay of the race: Merge walks a snapshot of the source; the filter it calls for the
-    /// first item removes the second item from the source (what a writer thread does at that moment), so the
-    /// removal and its Release run before Merge reaches the removed item in its stale snapshot and Keeps it again.
+    /// Deterministic replay of the race: the filter that the view's walk calls for the first item removes the second
+    /// item from the source (what a writer does at that moment), before the walk reaches it.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (ObservableCollectionView<PersonRow, Person>, ObservableCollection<Person>, WeakReference) MergeThatRacesARemove()
@@ -198,7 +197,7 @@ public class ObservableCollectionViewKeepsConvertedItemsTests
         };
 
         view.Select(r => r.Source.Name).Should().Equal("Anna", "Carl");
-        converter.RunsFor(bob).Should().Be(2, "the merge converted the removed item again: the race happened");
+        converter.RunsFor(bob).Should().Be(1, "the walk reads the source as it is, not a snapshot: the removed item is not converted again");
         return (view, src, converter.LastRowFor(bob));
     }
 

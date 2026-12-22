@@ -1,15 +1,10 @@
-// Copied from https://github.com/dotnet/aspnetcore, tag v10.0.16, src/Components/Web/src/Virtualization/IVirtualizeJsCallbacks.cs
-// (our own virtualized list). The framework's copyright and MIT permission notice: THIRD-PARTY-NOTICES.txt.
-// WE keep this copy in step with the framework (the tag above names the version it was copied from).
-// Licensed to the .NET Foundation under one or more agreements.
-// The .NET Foundation licenses this file to you under the MIT license.
-
-using Microsoft.AspNetCore.Components;
-
 namespace ModelingEvolution.Observable.Blazor.Virtualization;
 
+/// <summary>A range of rows: the first row's index and how many (the script's ask, and the list's answer).</summary>
+internal readonly record struct VirtualizedRange(int First, int Count);
+
+/// <summary>What the list's script calls: render this range of rows; the answer is the range rendered.</summary>
 internal interface IVirtualizedListJsCallbacks
 {
-    void OnBeforeSpacerVisible(float spacerSize, float spacerSeparation, float containerSize);
-    void OnAfterSpacerVisible(float spacerSize, float spacerSeparation, float containerSize);
+    VirtualizedRange RenderRange(int first, int count);
 }

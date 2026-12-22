@@ -8,10 +8,10 @@ namespace ModelingEvolution.Observable.Tests;
 /// <summary>
 /// <see cref="ObservableForEach{TItem}"/> with <c>Mode = Virtualized</c>.
 ///
-/// Since our own virtualized list (2026-12-21) the mode is <see cref="Blazor.Virtualization.VirtualizedList{TItem}"/> over items that know
+/// Since our own virtualized list the mode is <see cref="Blazor.Virtualization.VirtualizedList{TItem}"/> over items that know
 /// their height (the cards are 50 px). bUnit has no browser, so there is no scroll and no IntersectionObserver: the first render draws
-/// MaxItemCount (100) + 2 x overscan items; after that these tests play the script's part by calling the list's JS-invokable callbacks
-/// (<c>OnSpacerBeforeVisible</c> / <c>OnSpacerAfterVisible</c>) with a viewport of 500 px.
+/// its first paint (100 items + 2 x overscan); after that these tests play the script's part by calling the list's JS-invokable callbacks
+/// (its <c>RenderRange(first, count)</c>) with a viewport of 500 px.
 /// </summary>
 public class ObservableForEachVirtualizedTests
 {
@@ -64,27 +64,21 @@ public class ObservableForEachVirtualizedTests
         => cut.FindAll("div.card").Select(e => e.GetAttribute("data-id")!).ToList();
 
     /// <summary>
-    /// Plays the browser: the before-spacer is visible with <paramref name="itemsScrolledPast"/> items
-    /// above the viewport (0 = top of the list).
+    /// Plays the browser (the browser computes the window and asks for it): the script asks for the window with
+    /// <paramref name="itemsScrolledPast"/> items above the viewport (0 = the top of the list): the range [itemsScrolledPast, + WindowSize).
     /// </summary>
     internal static void ScrollTo<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, int itemsScrolledPast)
-        => Callback(ctx, cut, "OnSpacerBeforeVisible", (itemsScrolledPast + OverscanCount) * ItemHeight);
-
-    /// <summary>Plays the browser: the after-spacer is visible, i.e. the viewport is at the end of the list.</summary>
-    private static void ScrollToEnd<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut)
-        => Callback(ctx, cut, "OnSpacerAfterVisible", 0f);
-
-    private static void Callback<TItem>(BunitContext ctx, IRenderedComponent<ObservableForEach<TItem>> cut, string name, float spacerSize)
     {
         // The argument the list passed to its module's init is a DotNetObjectReference<VirtualizedListJsInterop> (internal type), the object
-        // its script calls back.
+        // its script calls.
         var module = Modules.TryGetValue(ctx, out var m) ? m : throw new InvalidOperationException("make the context with NewContext()");
-        var reference = module.Invocations.Where(i => i.Identifier == "init").Last().Arguments[0]!;
-        var interop = reference.GetType().GetProperty("Value")!.GetValue(reference)!;
-        var callback = interop.GetType().GetMethod(name)!;
-        // spacerSeparation is passed as the script passes it; the list does not use it (it knows every item's height).
-        var separation = cut.FindAll("div.card").Count * ItemHeight;
-        cut.InvokeAsync(() => callback.Invoke(interop, [spacerSize, separation, ViewportHeight])).GetAwaiter().GetResult();
+        // On the page's thread: the list calls its script there, and bUnit's record of the calls is a plain list.
+        cut.InvokeAsync(() =>
+        {
+            var reference = module.Invocations.Where(i => i.Identifier == "init").Last().Arguments[0]!;
+            var interop = reference.GetType().GetProperty("Value")!.GetValue(reference)!;
+            interop.GetType().GetMethod("RenderRange")!.Invoke(interop, [itemsScrolledPast, WindowSize]);
+        }).GetAwaiter().GetResult();
     }
 
     [Fact]
@@ -94,7 +88,7 @@ public class ObservableForEachVirtualizedTests
         var source = Items(1000);
 
         var cut = RenderVirtualized(ctx, source);
-        // Before the script reports a viewport the list draws MaxItemCount (100) + 2 x overscan.
+        // Before the script asks for a range the list draws its first paint: 100 items + 2 x overscan.
         RenderedIds(cut).Should().HaveCount(100 + 2 * OverscanCount);
 
         ScrollTo(ctx, cut, 0);
@@ -192,7 +186,7 @@ public class ObservableForEachVirtualizedTests
     };
 
     /// <summary>
-    /// The commonest change of a read model (owner 2026-12-19): REPLACE at an index (<c>list[i] = x</c>),
+    /// The commonest change of a read model: REPLACE at an index (<c>list[i] = x</c>),
     /// made on a thread that is not the renderer's. The row at that index shows the new item; with a Key
     /// every other row keeps its component instance.
     /// </summary>
@@ -237,7 +231,7 @@ public class ObservableForEachVirtualizedTests
     }
 
     /// <summary>
-    /// Fail fast, as in the All mode (owner 2026-12-19: "throw as before - fail fast"): two items with one
+    /// Fail fast, as in the All mode: two items with one
     /// key in the window throw Blazor's duplicate-key InvalidOperationException.
     /// </summary>
     [Theory]
@@ -263,7 +257,7 @@ public class ObservableForEachVirtualizedTests
 
     public static TheoryData<bool> Branches => new() { true, false };
 
-    /// <summary>Virtualized mode takes no Filter (a filtered walk would need a copy of the items; the owner 2026-12-19: no snapshot copies):
+    /// <summary>Virtualized mode takes no Filter (a filtered walk would need a copy of the items):
     /// it says so and what to do, instead of drawing a wrong list.</summary>
     [Fact]
     public void A_filter_in_virtualized_mode_is_refused_with_what_to_do()

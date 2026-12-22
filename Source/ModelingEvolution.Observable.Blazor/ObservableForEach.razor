@@ -71,6 +71,7 @@ else
     // Virtualized mode lays out the items it does not draw by their heights: the item type must be an IVirtualItem.
     private static readonly bool KnowsItsHeight = typeof(IVirtualItem).IsAssignableFrom(typeof(TItem));
     private bool _disposed;
+    private int _renderAsked;                    // a render is asked and has not begun
     private Func<TItem, object?>? _rowKey;       // Key, else the item's Id, else null: rows unkeyed
     private readonly HashSet<object> _drawn = new(ReferenceEqualityComparer.Instance);
 
@@ -159,10 +160,16 @@ else
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_disposed) return;
-        // Virtualized too: this render hands the list its items again, and the list computes the heights' running sum again on every parameter
-        // set (an add, a delete, a fold); and an emptied source shows EmptyContent, which is this component's.
-        _ = InvokeAsync(StateHasChanged);
+        // One render for the notices that come before it (a fold says one per row): it draws the items as they are then. Virtualized too: after
+        // that render the list tells its script what changed; and an emptied source shows EmptyContent, which is this component's.
+        if (_disposed || Interlocked.Exchange(ref _renderAsked, 1) == 1) return;
+        _ = InvokeAsync(async () =>
+        {
+            // A gesture on the page's own thread says all its notices before this goes on.
+            if (Mode == ObservableForEachMode.Virtualized) await Task.Yield();
+            Volatile.Write(ref _renderAsked, 0);
+            if (!_disposed) StateHasChanged();
+        });
     }
 
     protected override void OnParametersSet()
@@ -179,7 +186,7 @@ else
 
     // The rows of one render (All). The index walk (For) reads the same item twice
     // when another thread inserts or removes ahead of it; keyed, that repeat is a duplicate @key and Blazor
-    // throws. So keyed rows draw an item reference once per walk (owner 2026-12-19, "1. Skip"); two different
+    // throws. So keyed rows draw an item reference once per walk; two different
     // items with equal keys still throw. Unkeyed rows are walked as before. Value-type items have no reference
     // identity and are walked as before too.
     private IEnumerable<TItem> Rows()
@@ -216,7 +223,7 @@ else
     // The component subscribes to the source's CollectionChanged in the ItemSource setter. Without this Dispose,
     // binding a PROCESS-LIFETIME source (a singleton read model's collection) permanently roots the component's
     // whole render tree: every visit to the page adds one more dead handler, and every fold invokes them all.
-    // Found live in the ERP (2026-08-11 UI review, F1). The item-level <Observable> child always disposed
+    // Found live in a consuming application. The item-level <Observable> child always disposed
     // correctly — this collection-level subscription was the single gap.
     public void Dispose()
     {
