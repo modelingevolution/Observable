@@ -182,7 +182,14 @@ public sealed class VirtualizedList<TItem> : ComponentBase, IVirtualizedListJsCa
         {
             await Task.Yield();   // after the render asked for the same notice
             Volatile.Write(ref _sendAsked, 0);
-            await SendChangesAsync();
+            try
+            {
+                await SendChangesAsync();
+            }
+            catch (Exception failed)
+            {
+                await DispatchExceptionAsync(failed);   // nobody awaits this: the renderer is told, as it is when the send after a render fails
+            }
         });
     }
 

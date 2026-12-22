@@ -268,6 +268,22 @@ public class VirtualizedRangeTests
         Ids(cut).Should().Equal("n0", "n1", "n2", "n3");
     }
 
+    /// <summary>The list alone, with nothing around it that renders for the change: only its own send can meet the script's error.</summary>
+    [Fact]
+    public async Task A_script_error_in_a_change_reaches_the_renderer()
+    {
+        using var ctx = Context(out var module);
+        module.SetupVoid("diff", _ => true).SetException(new Microsoft.JSInterop.JSException("the script failed"));
+        var rows = new ObservableCollection<Row>(Rows(1001));
+        var cut = ctx.Render<ModelingEvolution.Observable.Blazor.Virtualization.VirtualizedList<Row>>(p => p
+            .Add(x => x.Items, rows).Add(x => x.ChildContent, Fragment));
+
+        await cut.InvokeAsync(() => rows.RemoveAt(0));
+
+        var met = await ctx.Renderer.UnhandledException.WaitAsync(TimeSpan.FromSeconds(5));
+        met.Message.Should().Be("the script failed");
+    }
+
     [Fact]
     public void Another_list_handed_in_replaces_every_height()
     {
