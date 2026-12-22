@@ -200,8 +200,9 @@ export function init(dotNetHelper: DotNetObject, spacerBefore: HTMLElement, spac
     observers: { intersection, before: reobserve(spacerBefore), after: reobserve(spacerAfter) },
   };
   lists.set(dotNetHelper, state);
-  // The first paint's window counts as asked (the server drew it): nothing is asked until the window changes.
-  state.asked = viewportWindow(state);
+  // The window counts as asked when the first paint drew it: nothing is asked until it changes. A list that starts scrolled past it asks.
+  const inView = viewportWindow(state);
+  if (inView.first >= rendered.first && inView.first + inView.count <= rendered.first + rendered.count) state.asked = inView;
   setSpacers(state, rendered);
 }
 

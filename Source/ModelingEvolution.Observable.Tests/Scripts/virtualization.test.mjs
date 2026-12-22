@@ -90,8 +90,9 @@ test('the window from a scroll position and the overscan', () => {
 });
 
 // ---- the list: init, requests, answers, diffs, scroll, dispose ----
-function list(heights = [-1001, 48], rendered = { first: 0, count: 130 }) {
+function list(heights = [-1001, 48], rendered = { first: 0, count: 130 }, scrolledTo = 0) {
   const dom = page();
+  dom.container.scrollTop = scrolledTo;
   const dotNet = helper();
   lib.init(dotNet, dom.before, dom.after, heights, 15, rendered);
   return { dom, dotNet };
@@ -104,6 +105,12 @@ test('the first paint asks nothing; the spacers are the first paint\'s', () => {
   assert.equal(px(dom.before), 0);
   assert.equal(px(dom.after), 48 * (1001 - 130));
   assert.equal(dom.before.style.flexShrink, '0', 'as today: flex-shrink 0 on the spacers');
+});
+
+test('a list created in a scroller that is already past the first paint asks for the rows in view', () => {
+  const { dom, dotNet } = list([-1001, 48], { first: 0, count: 130 }, 20000);
+  notify([{ isIntersecting: true, target: dom.after }]);   // the observer's first notice: the after-spacer is in view
+  assert.deepEqual(dotNet.asked, [{ method: 'RenderRange', ...lib.windowOf(lib.decodeRuns([-1001, 48]), 20000, 500, 15) }]);
 });
 
 test('one request in flight: ten notices in a burst ask once, then the LATEST on the answer', async () => {
