@@ -92,8 +92,9 @@ test('the window from a scroll position and the overscan', () => {
 });
 
 // ---- the list: init, requests, answers, diffs, scroll, dispose ----
-function list(heights = [-1001, 48], rendered = { first: 0, count: 130 }, scrolledTo = 0) {
+function list(heights = [-1001, 48], rendered = { first: 0, count: 130 }, scrolledTo = 0, viewport = 500) {
   const dom = page();
+  dom.container.clientHeight = viewport;
   dom.container.scrollTop = scrolledTo;
   const dotNet = helper();
   // Blazor deserializes a fresh wrapper for the same .NET object on each call.
@@ -208,6 +209,31 @@ test('scroll to index, nearest: a row in view does not move; one below lands at 
   assert.equal(dom.container.scrollTop, 0, 'in view: no scroll');
   lib.scrollToIndex({ ...dotNet }, 20, 'nearest');
   assert.equal(dom.container.scrollTop, 21 * 48 - 500, 'brought just inside the bottom edge');
+});
+
+test('one nearest scroll survives a temporary clamp and a spacer notice before the range answer', async () => {
+  const { dom, dotNet } = list([-1003, 48], { first: 0, count: 130 }, 0, 352);
+  lib.diff({ ...dotNet }, [{ at: 1003, remove: 0, insert: [48] }]);
+  const done = lib.scrollToIndex({ ...dotNet }, 1003, 'nearest');
+  assert.equal(dom.container.scrollTop, 47840);
+  // The new 23 rows have replaced 130 while the old after-spacer is still present.
+  dom.container.scrollHeight = px(dom.after) + 23 * 48;
+  scrollTo(dom, dom.container.scrollHeight - 352);
+  assert.equal(dom.container.scrollTop, 42704);
+  await dotNet.answer();
+  assert.equal(dom.container.scrollTop, 47840);
+  assert.deepEqual(dotNet.asked, [{ method: 'RenderRange', first: 981, count: 23 }]);
+  await done;
+});
+
+test('a reader who moved away from the temporary limit keeps their position', async () => {
+  const { dom, dotNet } = list();
+  const done = lib.scrollToIndex({ ...dotNet }, 1000, 'nearest');
+  dom.container.scrollHeight = 43000;
+  dom.container.scrollTop = 20000;
+  await dotNet.answer();
+  await done;
+  assert.equal(dom.container.scrollTop, 20000);
 });
 
 // A 500 px viewport over 100 rows of 40 px, with the last rows already rendered.
