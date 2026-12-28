@@ -631,10 +631,21 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
         }
         var head = Math.Min(above, dropFirst ? excess : Math.Max(0, excess - below));
         var tail = Math.Min(below, excess - head);
-        if (head > 0) copy.Start = false;
-        if (tail > 0) copy.End = false;
-        order.RemoveRange(order.Count - tail, tail);
-        order.RemoveRange(0, head);
+        RemoveEdges(copy, order, head, tail);
+    }
+
+    private static void RemoveEdges(Copy copy, List<TRow> order, int head, int tail)
+    {
+        if (tail > 0)
+        {
+            order.RemoveRange(order.Count - tail, tail);
+            copy.End = false;
+        }
+        if (head > 0)
+        {
+            order.RemoveRange(0, head);
+            copy.Start = false;
+        }
     }
 
     private void SetNewRows(int value)
