@@ -72,6 +72,27 @@ public class LiveWindowPagingTests
         live.HoldsEnd.Should().BeFalse();
     }
 
+    [Fact]
+    public void OpeningALongRowKeepsBothNeighboursAndShowsTheNextArrival()
+    {
+        var query = new ItemPages(_table);
+        using var live = new LiveWindow<int, Item, ItemView>(_table.Feed, _ => new(), 10);
+        Run(() => live.ShowStartAsync(query));
+        ReadWhileBothEdgesAreVisible(live, query, atEnd: false);
+
+        Run(() => live.ReaderMovedAsync(new(2, 209, false)));
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(1, 210));
+        live.HoldsEnd.Should().BeTrue();
+
+        _table.Store(new Item(211, "a", 211, 211).Change);
+        _screen.RunAll();
+        live.Rows.Last().Id.Should().Be(211);
+
+        Run(() => live.ReaderMovedAsync(new(12, 199, false)));
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(2, 208));
+        live.HoldsEnd.Should().BeFalse();
+    }
+
     private void ReadWhileBothEdgesAreVisible(LiveWindow<int, Item, ItemView> live, ItemPages query, bool atEnd)
     {
         for (var count = live.Rows.Count; count < 210; count += 10)

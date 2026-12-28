@@ -140,7 +140,7 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
     /// <summary>
     /// Protects the reader's rows and loads a neighbour when the reader reaches an outer row.
     /// The window normally holds two pages at the live end and three in the middle.
-    /// It keeps additional pages while the reader needs both edges.
+    /// When the reader's range exceeds that limit, it keeps up to one page on each side of the range.
     /// </summary>
     /// <param name="place">The inclusive span of held keys inside the viewport and its prefetch margin.</param>
     /// <param name="ct">Cancels a page read requested by this move.</param>
@@ -605,12 +605,13 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
     private void Trim(Copy copy, List<TRow> order)
     {
-        var excess = order.Count - (_atEnd ? 2 : 3) * _pageSize;
+        var limit = (_atEnd ? 2 : 3) * _pageSize;
+        var excess = order.Count - limit;
         if (excess <= 0) return;
         var loading = _asked?.Loading;
-        var dropFirst = _atEnd || (loading ?? _lastLoad) == PageDirection.After;
         var above = order.Count;
         var below = order.Count;
+        var rangeSize = 0;
         if (_place is { } place)
         {
             var first = order.FindIndex(row => row.Key.Equals(place.First));
@@ -618,11 +619,19 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
             if (_atEnd && first == excess && order.Count <= 3 * _pageSize) return;
             above = Math.Min(first, last);
             below = order.Count - Math.Max(first, last) - 1;
+            rangeSize = order.Count - above - below;
         }
         // While the neighbour is being read, trimming its side would leave a hole at the join.
         if (loading == PageDirection.Before) above = 0;
         if (loading == PageDirection.After) below = 0;
 
+        if (rangeSize > limit)
+        {
+            RemoveEdges(copy, order, Math.Max(0, above - _pageSize), Math.Max(0, below - _pageSize));
+            return;
+        }
+
+        var dropFirst = _atEnd || (loading ?? _lastLoad) == PageDirection.After;
         if ((dropFirst ? above : below) < excess)
         {
             // Switching sides could discard the page just read or the live end.
@@ -631,10 +640,21 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
         }
         var head = Math.Min(above, dropFirst ? excess : Math.Max(0, excess - below));
         var tail = Math.Min(below, excess - head);
-        if (head > 0) copy.Start = false;
-        if (tail > 0) copy.End = false;
-        order.RemoveRange(order.Count - tail, tail);
-        order.RemoveRange(0, head);
+        RemoveEdges(copy, order, head, tail);
+    }
+
+    private static void RemoveEdges(Copy copy, List<TRow> order, int head, int tail)
+    {
+        if (tail > 0)
+        {
+            order.RemoveRange(order.Count - tail, tail);
+            copy.End = false;
+        }
+        if (head > 0)
+        {
+            order.RemoveRange(0, head);
+            copy.Start = false;
+        }
     }
 
     private void SetNewRows(int value)
