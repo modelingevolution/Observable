@@ -46,8 +46,14 @@ public class LiveWindowPagingTests
 
         ReadWhileBothEdgesAreVisible(live, query, atEnd: true);
 
-        Run(() => live.ReaderMovedAsync(new(201, 210, true)));
-        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(191, 20));
+        var reads = query.Pages.Count;
+        _table.Store(new Item(211, "a", 211, 211).Change);
+        _screen.RunAll();
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(1, 211));
+        query.Pages.Should().HaveCount(reads);
+
+        Run(() => live.ReaderMovedAsync(new(202, 211, true)));
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(192, 20));
         live.HoldsEnd.Should().BeTrue();
     }
 
