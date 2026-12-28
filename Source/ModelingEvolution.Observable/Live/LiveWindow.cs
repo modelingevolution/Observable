@@ -139,8 +139,8 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
     /// <summary>
     /// Protects the reader's rows and loads a neighbour when the reader reaches an outer row.
-    /// The window normally holds two pages at the live end and three in the middle. It can keep a fourth
-    /// while the reader needs it.
+    /// The window normally holds two pages at the live end and three in the middle.
+    /// It keeps additional pages while the reader needs both edges.
     /// </summary>
     /// <param name="place">The inclusive span of held keys inside the viewport and its prefetch margin.</param>
     /// <param name="ct">Cancels a page read requested by this move.</param>
@@ -623,8 +623,8 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
         if ((dropFirst ? above : below) < excess)
         {
-            if (copy.Extend) return;
-            if (_atEnd) return;
+            // Switching sides could discard the page just read or the live end.
+            if (copy.Extend || _atEnd) return;
             dropFirst = !dropFirst;
         }
         var head = Math.Min(above, dropFirst ? excess : Math.Max(0, excess - below));
