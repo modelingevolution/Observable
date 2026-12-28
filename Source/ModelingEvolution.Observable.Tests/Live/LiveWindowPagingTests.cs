@@ -38,6 +38,50 @@ public class LiveWindowPagingTests
     }
 
     [Fact]
+    public void AReaderSeeingBothEdgesAtTheEndCanReadBackToTheStart()
+    {
+        var query = new ItemPages(_table);
+        using var live = new LiveWindow<int, Item, ItemView>(_table.Feed, _ => new(), 10);
+        Run(() => live.ShowEndAsync(query));
+
+        ReadWhileBothEdgesAreVisible(live, query, atEnd: true);
+
+        Run(() => live.ReaderMovedAsync(new(201, 210, true)));
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(191, 20));
+        live.HoldsEnd.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AReaderSeeingBothEdgesInTheMiddleCanReadInBothDirections()
+    {
+        var query = new ItemPages(_table);
+        using var live = new LiveWindow<int, Item, ItemView>(_table.Feed, _ => new(), 10);
+        Run(() => live.ShowAroundAsync(query, new Item(101, "a", 101, 101)));
+
+        ReadWhileBothEdgesAreVisible(live, query, atEnd: false);
+
+        Run(() => live.ReaderMovedAsync(new(101, 110, false)));
+        live.Rows.Should().HaveCount(30);
+        live.Rows.Select(v => v.Id).Should().Contain(Enumerable.Range(101, 10));
+        live.HoldsEnd.Should().BeFalse();
+    }
+
+    private void ReadWhileBothEdgesAreVisible(LiveWindow<int, Item, ItemView> live, ItemPages query, bool atEnd)
+    {
+        for (var count = live.Rows.Count; count < 210; count += 10)
+        {
+            Run(() => live.ReaderMovedAsync(new(live.Rows.First().Id, live.Rows.Last().Id, atEnd)));
+            live.Rows.Should().HaveCount(count + 10);
+        }
+
+        var reads = query.Pages.Count;
+        Run(() => live.ReaderMovedAsync(new(1, 210, atEnd)));
+        query.Pages.Should().HaveCount(reads);
+        live.Rows.Select(v => v.Id).Should().Equal(Enumerable.Range(1, 210));
+        live.HoldsEnd.Should().BeTrue();
+    }
+
+    [Fact]
     public void AnArrivalInTheMiddleIsCounted_AndIsThereOnReturning()
     {
         var query = new ItemPages(_table);
