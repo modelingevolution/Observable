@@ -239,6 +239,59 @@ public class ObservableCollection<T> : IList<T>, IReadOnlyList<T>, IList,
         }
     }
 
+    /// <summary>
+    /// Makes these the items and raises at most one <see cref="CollectionChanged"/>: Add or Remove of the adjacent items that
+    /// came or went, Move of the one that moved, nothing when all is as it was, else Reset. Items are told apart by reference.
+    /// The caller hands the list over.
+    /// </summary>
+    internal void SetItems(List<T> next)
+    {
+        lock (_writeGate)
+        {
+            var old = _items;
+            int shorter = Math.Min(old.Count, next.Count);
+            int start = 0, tail = 0;
+            while (start < shorter && Same(old[start], next[start])) start++;
+            while (tail < shorter - start && Same(old[^(tail + 1)], next[^(tail + 1)])) tail++;
+            int gone = old.Count - tail - start, come = next.Count - tail - start;
+
+            if (gone == 0) InsertRangeCore(start, start == 0 && tail == 0 ? next : next.GetRange(start, come), viewOnly: false);
+            else if (come == 0) RemoveRange(start, gone);
+            else if (gone == come && IsMove(old, next, from: start, to: start + gone - 1)) MoveItem(start, start + gone - 1);
+            else if (gone == come && IsMove(old, next, from: start + gone - 1, to: start)) MoveItem(start + gone - 1, start);
+            else
+            {
+                CheckReentrancy();
+                Publish(ImmutableList.CreateRange(next));
+                OnCountPropertyChanged();
+                OnIndexerPropertyChanged();
+                OnCollectionReset();
+            }
+        }
+    }
+
+    // Whether moving that one item makes the old items the next ones; the items outside of the two places are known to be the same.
+    private static bool IsMove(ImmutableList<T> old, List<T> next, int from, int to)
+    {
+        if (!Same(old[from], next[to])) return false;
+        int step = Math.Sign(to - from);
+        for (int i = from; i != to; i += step)
+            if (!Same(old[i + step], next[i])) return false;
+        return true;
+    }
+
+    private static bool Same(T a, T b) => ReferenceEquals(a, b);
+
+    private void RemoveRange(int index, int count)
+    {
+        CheckReentrancy();
+        var removed = _items.GetRange(index, count);
+        Publish(_items.RemoveRange(index, count));
+        OnCountPropertyChanged();
+        OnIndexerPropertyChanged();
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, removed, index));
+    }
+
     private protected void InsertCore(int index, T item, bool viewOnly)
     {
         lock (_writeGate)

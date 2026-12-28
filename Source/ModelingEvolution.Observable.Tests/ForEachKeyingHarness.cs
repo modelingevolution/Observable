@@ -124,8 +124,7 @@ public static class CardFragments
     };
 
     /// <summary>
-    /// A consumer fragment that puts its OWN @key on its component — the thing a consumer would try
-    /// first, and which the router measured does not preserve anything across a slide.
+    /// A key inside the consumer fragment alone cannot preserve the card instance when the list slides.
     /// </summary>
     public static RenderFragment<CardModel> WithConsumerKey { get; } = item => builder =>
     {

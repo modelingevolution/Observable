@@ -213,3 +213,44 @@ your row counts, measure your own screen.
 - **An item needs its height:** the item type implements `IVirtualItem` (`double Height`, in CSS pixels). The mode is a run-time parameter, so the type system cannot require it; a type that does not implement it is refused at the first render with a `NotSupportedException` ("cannot place an item whose height it does not know").
 - **No `Filter` in this mode:** it is refused with a `NotSupportedException`. Give it the filtered list.
 - **A height changed in place is not followed:** the sums are computed again on a collection change or a new list. Raise a collection change, or give a new list (a stack gives a new list when a group folds).
+
+## Reading a live conversation
+
+The sample at `/conversation` keeps a conversation in memory. Choose **Middle**, then **Add reply**.
+The new reply is counted while you read. Choose **Latest** to see it. **Last loaded message**
+moves to a held key. The jobs example at `/live-query` shows the entire result of a smaller query.
+
+Give `LiveList` a parent with a height, the window and a template. The list uses the stored row key
+from the window to keep the reader’s place. It disposes the window when it leaves the page.
+
+```razor
+<div style="height:60vh">
+    <LiveList Window="_window" PrefetchDistance="2000"
+              Context="message" @ref="_list">
+        <p>@message.Text</p>
+    </LiveList>
+</div>
+
+@code {
+    private readonly ConversationHistory _history = new();
+    private LiveWindow<int, Message, MessageView> _window = default!;
+    private LiveList<int, Message, MessageView> _list = default!;
+
+    protected override Task OnInitializedAsync()
+    {
+        _window = new(_history.Feed, _ => new MessageView(), pageSize: 48);
+        return _window.ShowEndAsync(_history);
+    }
+
+    private Task FindAsync(int key) => _list.ScrollToAsync(key);
+}
+```
+
+`pageSize` counts rows in a database page. `PrefetchDistance` measures pixels above and below the
+viewport and defaults to 2000. Rows may have different heights. The script keeps the end visible
+while the reader is there. Elsewhere it remembers the middle row and its position while rows load,
+leave or change size. `ScrollToAsync(key)` brings a held row into view. To visit an unloaded row,
+call `ShowAroundAsync` on the window with the query and the stored row.
+
+The list loads its script from the library's static assets on the first interactive render.
+If a live update fails, the error replaces the messages.

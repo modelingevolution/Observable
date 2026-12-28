@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ModelingEvolution.Observable\ModelingEvolution.Observable.csproj" />
     <ProjectReference Include="..\ModelingEvolution.Observable.Blazor\ModelingEvolution.Observable.Blazor.csproj" />
+    <ProjectReference Include="../ModelingEvolution.Observable.MudBlazorSample/ModelingEvolution.Observable.MudBlazorSample.csproj" />
   </ItemGroup>
 
 </Project>

@@ -7,6 +7,8 @@ builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
 builder.Services.AddSingleton<LiveRows>();
 builder.Services.AddHostedService<Fold>();
+builder.Services.AddSingleton<JobStore>();
+builder.Services.AddHostedService<JobWriter>();
 
 var app = builder.Build();
 app.MapStaticAssets();

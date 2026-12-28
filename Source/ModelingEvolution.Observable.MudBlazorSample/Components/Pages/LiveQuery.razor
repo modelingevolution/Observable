@@ -1,0 +1,51 @@
+@page "/live-query"
+@using ModelingEvolution.Observable.Blazor
+@implements IDisposable
+@inject JobStore Store
+
+<PageTitle>Live rows of a query</PageTitle>
+<MudThemeProvider IsDarkMode="true" />
+<MudPopoverProvider />
+
+<MudContainer Class="pa-4">
+    <MudLink Href="/">Live paged table</MudLink>
+    <MudText Typo="Typo.h5">Live rows of a query</MudText>
+    <MudText Typo="Typo.body2" Class="mb-2">
+        The page asks for the jobs of one queue and then only takes in what changes. Reading takes 300 ms: until the rows of
+        another queue are there, those shown stay live.
+    </MudText>
+    <MudStack Row="true" Class="mb-2">
+        <MudButton Variant="Variant.Filled" OnClick="() => ShowAsync(null)">All queues</MudButton>
+        @foreach (var queue in JobStore.Queues)
+        {
+            <MudButton Variant="Variant.Filled" OnClick="() => ShowAsync(queue)">@queue</MudButton>
+        }
+    </MudStack>
+
+    <Observable Source="_jobs" Context="jobs">
+        @if (jobs!.Error is { } error)
+        {
+            <MudAlert Severity="Severity.Error">@error.Message</MudAlert>
+        }
+        else
+        {
+            <ObservableForEach ItemSource="jobs.Rows" IsNotifyPropertyChangedEnabled="true" Context="job">
+                <MudText data-id="@job.Id">Job @job.Id · @job.Queue · priority @job.Priority · @job.Progress %</MudText>
+            </ObservableForEach>
+        }
+    </Observable>
+</MudContainer>
+
+@code {
+    private LiveRows<int, Job, JobView> _jobs = default!;
+
+    protected override Task OnInitializedAsync()
+    {
+        _jobs = new(Store.Feed, _ => new JobView());
+        return ShowAsync(null);
+    }
+
+    private Task ShowAsync(string? queue) => _jobs.ShowAsync(new JobsOfQueue(Store, queue));
+
+    public void Dispose() => _jobs.Dispose();
+}

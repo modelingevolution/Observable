@@ -5,15 +5,12 @@ using Xunit;
 namespace ModelingEvolution.Observable.Tests;
 
 /// <summary>
-/// Regression tests for the 2026-08-11 ERP UI-composition review findings F5.1–F5.3
-/// (docs/reviews/ui-composition-review-2026-08-11.md in the erp repo). F1 (ObservableForEach
-/// must dispose its CollectionChanged subscription) lives in the Blazor package and has no
-/// render harness here — it is verified by the component's Dispose implementation and the
-/// consuming app's page tests.
+/// Enumeration keeps its snapshot across writes. Indexed iteration tolerates a list that shrinks
+/// and propagates other failures. Concurrent subscriptions keep every handler.
 /// </summary>
 public class ReviewFindingsRegressionTests
 {
-    // ── F5.1 — the concrete-type enumerator is a SNAPSHOT ────────────────────────────────
+    // ── Enumeration keeps its snapshot ────────────────────────────────
 
     [Fact]
     public void Enumeration_is_a_snapshot_a_concurrent_insert_cannot_duplicate_rows()
@@ -59,7 +56,7 @@ public class ReviewFindingsRegressionTests
         writer.Wait();
     }
 
-    // ── F5.2 — For<T> no longer swallows arbitrary exceptions ────────────────────────────
+    // ── For<T> propagates indexer failures ────────────────────────────
 
     private sealed class ThrowingList : IReadOnlyList<int>
     {
@@ -93,7 +90,7 @@ public class ReviewFindingsRegressionTests
         result.Should().Equal(new[] { 42 }, "the documented graceful stop on the index race is preserved");
     }
 
-    // ── F5.3 — CollectionChanged add/remove is atomic ────────────────────────────────────
+    // ── Concurrent CollectionChanged subscriptions ────────────────────────────────────
 
     [Fact]
     public void Concurrent_subscribes_lose_no_handler()
