@@ -1,0 +1,59 @@
+@page "/conversation"
+@using ModelingEvolution.Observable.Blazor
+
+<PageTitle>Sketchbook conversation</PageTitle>
+
+<main class="conversation">
+    <a href="/">All examples</a>
+    <h1>Sketchbook conversation</h1>
+    <p>Choose Middle, then add a reply. The count changes while you read. Choose Latest to see the reply.</p>
+    <div class="controls">
+        <button @onclick="Start">First</button>
+        <button @onclick="Middle">Middle</button>
+        <button @onclick="End">Latest</button>
+        <button @onclick="LastHeld">Last loaded message</button>
+        <button @onclick="_history.Reply">Add reply</button>
+        <Observable Source="_window" Context="window">
+            <output>@(window!.NewRows) new</output>
+        </Observable>
+    </div>
+    <section aria-label="Messages">
+        <LiveList Window="_window" @ref="_list" Context="message">
+            <article class="@(message.Mine ? "mine" : "theirs")">
+                <small>#@message.Id · @(message.Mine ? "You" : "Friend")</small>
+                <p>@message.Text</p>
+            </article>
+        </LiveList>
+    </section>
+</main>
+
+<style>
+    .conversation { margin: 2rem auto; max-width: 46rem; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; color: #23332f; }
+    .conversation h1 { font-size: 1.65rem; margin: .5rem 0; }
+    .conversation a { color: #146055; text-decoration: underline; }
+    .conversation .controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0; }
+    .conversation button { padding: .5rem .75rem; background: #e8efeb; border-radius: .4rem; cursor: pointer; }
+    .conversation button:last-of-type { background: #146055; color: white; }
+    .conversation section { height: 60vh; background: #f5f7f6; border: 1px solid #d6e0db; border-radius: .8rem; overflow: hidden; }
+    .conversation article { width: fit-content; max-width: 78%; padding: .6rem 1rem; border-radius: .9rem; margin: .8rem 1rem; }
+    .conversation small { color: #506761; }
+    .conversation .mine { margin-left: auto; background: #d7eee5; }
+    .conversation .theirs { background: white; border: 1px solid #e3ebe6; }
+</style>
+
+@code {
+    private readonly ConversationHistory _history = new();
+    private LiveWindow<int, Message, MessageView> _window = default!;
+    private LiveList<int, Message, MessageView> _list = default!;
+
+    protected override Task OnInitializedAsync()
+    {
+        _window = new(_history.Feed, _ => new MessageView(), pageSize: 48);
+        return End();
+    }
+
+    private Task Start() => _window.ShowStartAsync(_history);
+    private Task Middle() => _window.ShowAroundAsync(_history, _history.Middle);
+    private Task End() => _window.ShowEndAsync(_history);
+    private Task LastHeld() => _list.ScrollToAsync(_window.Rows.Last().Id);
+}

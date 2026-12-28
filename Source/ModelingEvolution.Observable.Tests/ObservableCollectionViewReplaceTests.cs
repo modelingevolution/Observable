@@ -5,20 +5,8 @@ using Xunit;
 namespace ModelingEvolution.Observable.Tests;
 
 /// <summary>
-/// Regression tests for <see cref="ObservableCollectionView{T}"/>'s handling of
-/// <see cref="NotifyCollectionChangedAction.Replace"/> on an UNSORTED view.
-///
-/// <para>The defect these pin: the unsorted branch located the row to update with
-/// <c>_filtered.IndexOf(newItem)</c> — it searched the view for the NEW value, which by construction is
-/// not in the view yet, so the lookup missed and the update was silently dropped. The sorted branch
-/// always did the right thing (<c>IndexOf(oldItem)</c>), so the failure only ever showed on views with
-/// no comparer, and only as "the UI stopped updating" — never as an exception.</para>
-///
-/// <para>An in-place update of an immutable-record-shaped row (<c>list[i] = row with { Field = x }</c>)
-/// is the ONLY way such a row can change, so on an unsorted view bound through <c>ObservableForEach</c>
-/// every one of those updates was lost. Found during the erp Fleet bench-job review (2026-08-24);
-/// affects the erp pages ProductTypes.razor, ProductTypeDetail.razor and WebsiteSkus.razor, all of
-/// which bind unsorted views over record rows.</para>
+/// Replacing an immutable source row updates its old position in an unsorted view.
+/// The replacement can also enter or leave the filter.
 /// </summary>
 public class ObservableCollectionViewReplaceTests
 {
