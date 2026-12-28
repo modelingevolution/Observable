@@ -139,8 +139,8 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
     /// <summary>
     /// Protects the reader's rows and loads a neighbour when the reader reaches an outer row.
-    /// The window normally holds two pages at the live end and three in the middle. It can keep a fourth
-    /// while the reader needs it.
+    /// The window normally holds two pages at the live end and three in the middle.
+    /// It keeps additional pages while the reader needs both edges.
     /// </summary>
     /// <param name="place">The inclusive span of held keys inside the viewport and its prefetch margin.</param>
     /// <param name="ct">Cancels a page read requested by this move.</param>
@@ -180,8 +180,6 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
                 SetNewRows(0);
             }
             if (_asked != current) return;
-            // Another page cannot replace any of the four when the reader still needs both edges.
-            if (_order.Count > 3 * _pageSize && _order[0].Key.Equals(place.First) && _order[^1].Key.Equals(place.Last)) return;
             if (!HoldsStart && _order[0].Key.Equals(place.First)) direction = PageDirection.Before;
             else if (!HoldsEnd && _order[^1].Key.Equals(place.Last)) direction = PageDirection.After;
         }
@@ -547,10 +545,12 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
         order.Sort(question.Query.Compare);
         if (_place is { } place)
         {
-            // If an endpoint leaves, the remaining rows of the reader's interval are still protected.
-            if (_atEnd && (order.Count == 0 || !order[^1].Key.Equals(place.Last))) _place = null;
-            else if (!rows.ContainsKey(place.First) || !rows.ContainsKey(place.Last))
+            var holdsFirst = rows.ContainsKey(place.First);
+            if (_atEnd)
+                _place = holdsFirst ? place with { Last = order[^1].Key } : null;
+            else if (!holdsFirst || !rows.ContainsKey(place.Last))
             {
+                // If an endpoint leaves, the remaining rows of the reader's interval are still protected.
                 var first = _order.FindIndex(row => row.Key.Equals(place.First));
                 var last = _order.FindLastIndex(row => row.Key.Equals(place.Last));
                 if (first > last) (first, last) = (last, first);
@@ -625,8 +625,8 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
         if ((dropFirst ? above : below) < excess)
         {
-            if (copy.Extend && order.Count <= 4 * _pageSize) return;
-            if (_atEnd) return;
+            // Switching sides could discard the page just read or the live end.
+            if (copy.Extend || _atEnd) return;
             dropFirst = !dropFirst;
         }
         var head = Math.Min(above, dropFirst ? excess : Math.Max(0, excess - below));

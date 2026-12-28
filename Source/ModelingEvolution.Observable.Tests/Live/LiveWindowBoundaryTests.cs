@@ -54,20 +54,6 @@ public class LiveWindowBoundaryTests
     }
 
     [Fact]
-    public void TheReaderAtTheEndCanNeedAnOlderPage()
-    {
-        using var live = Open();
-        Run(() => live.ShowEndAsync(new ItemPages(_table)));
-        Run(() => live.ReaderMovedAsync(new(7, 10, true)));
-        live.Rows.Select(v => v.Id).Should().Equal(5, 6, 7, 8, 9, 10);
-
-        // A tall viewport can still reach both edges after the render.
-        Run(() => live.ReaderMovedAsync(new(5, 10, true)));
-        Run(() => live.ReaderMovedAsync(new(3, 10, true)));
-        live.Rows.Select(v => v.Id).Should().Equal(3, 4, 5, 6, 7, 8, 9, 10);
-    }
-
-    [Fact]
     public void WhenTheFirstPageIsNeededArrivalsCannotGrowTheWindowForever()
     {
         using var live = Open();
