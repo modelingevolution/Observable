@@ -180,8 +180,6 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
                 SetNewRows(0);
             }
             if (_asked != current) return;
-            // Another page cannot replace any of the four when the reader still needs both edges.
-            if (_order.Count > 3 * _pageSize && _order[0].Key.Equals(place.First) && _order[^1].Key.Equals(place.Last)) return;
             if (!HoldsStart && _order[0].Key.Equals(place.First)) direction = PageDirection.Before;
             else if (!HoldsEnd && _order[^1].Key.Equals(place.Last)) direction = PageDirection.After;
         }
@@ -625,7 +623,7 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
 
         if ((dropFirst ? above : below) < excess)
         {
-            if (copy.Extend && order.Count <= 4 * _pageSize) return;
+            if (copy.Extend) return;
             if (_atEnd) return;
             dropFirst = !dropFirst;
         }
