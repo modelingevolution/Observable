@@ -545,11 +545,12 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
         order.Sort(question.Query.Compare);
         if (_place is { } place)
         {
-            // If an endpoint leaves, the remaining rows of the reader's interval are still protected.
+            var holdsFirst = rows.ContainsKey(place.First);
             if (_atEnd)
-                _place = rows.ContainsKey(place.First) ? place with { Last = order[^1].Key } : null;
-            else if (!rows.ContainsKey(place.First) || !rows.ContainsKey(place.Last))
+                _place = holdsFirst ? place with { Last = order[^1].Key } : null;
+            else if (!holdsFirst || !rows.ContainsKey(place.Last))
             {
+                // If an endpoint leaves, the remaining rows of the reader's interval are still protected.
                 var first = _order.FindIndex(row => row.Key.Equals(place.First));
                 var last = _order.FindLastIndex(row => row.Key.Equals(place.Last));
                 if (first > last) (first, last) = (last, first);
