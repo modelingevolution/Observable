@@ -546,7 +546,8 @@ public sealed class LiveWindow<TKey, TRow, TView> : INotifyPropertyChanged, IDis
         if (_place is { } place)
         {
             // If an endpoint leaves, the remaining rows of the reader's interval are still protected.
-            if (_atEnd && (order.Count == 0 || !order[^1].Key.Equals(place.Last))) _place = null;
+            if (_atEnd)
+                _place = rows.ContainsKey(place.First) ? place with { Last = order[^1].Key } : null;
             else if (!rows.ContainsKey(place.First) || !rows.ContainsKey(place.Last))
             {
                 var first = _order.FindIndex(row => row.Key.Equals(place.First));
