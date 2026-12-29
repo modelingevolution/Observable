@@ -46,7 +46,7 @@ namespace ModelingEvolution.Observable
             {
                 lock (this._gate)
                 {
-                    this._filter = value == null ? (Predicate<T>)(x => true) : value;
+                    this._filter = value ?? (x => true);
                     this.Resort();
                 }
             }
@@ -108,9 +108,9 @@ namespace ModelingEvolution.Observable
                 return;
             }
             List<T> target = this.ReadSource()
-                .Where<T>((Func<T, bool>)(x => this._filter(x)))
-                .OrderBy<T, T>(x => x, this._comparer)
-                .ToList<T>();
+                .Where(x => this._filter(x))
+                .OrderBy(x => x, this._comparer)
+                .ToList();
             this.SyncFiltered(target);
         }
 
@@ -185,17 +185,17 @@ namespace ModelingEvolution.Observable
         {
             this._internal = src ?? (IList<T>)new ObservableCollection<T>();
             this._filtered = new ViewRows<T>();
-            this._filter = (Predicate<T>)(x => true);
+            this._filter = x => true;
             if (!(this._internal is INotifyCollectionChanged collectionChanged))
                 throw new ArgumentException("Source collection must implement INotifyCollectionChanged");
             lock (this._gate)
             {
                 // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
-                collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.SourceCollectionChanged);
+                collectionChanged.CollectionChanged += this.SourceCollectionChanged;
                 this._filtered.InsertRange(this.ReadSource());
             }
-            this._filtered.CollectionChanged += new NotifyCollectionChangedEventHandler(this.ViewCollectionChanged);
-            ((INotifyPropertyChanged)this._filtered).PropertyChanged += new PropertyChangedEventHandler(this.ViewPropertyChanged);
+            this._filtered.CollectionChanged += this.ViewCollectionChanged;
+            ((INotifyPropertyChanged)this._filtered).PropertyChanged += this.ViewPropertyChanged;
         }
 
         private List<T> ReadSource() => this._read = [.. this._internal];
