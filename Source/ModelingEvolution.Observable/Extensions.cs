@@ -31,6 +31,10 @@ namespace ModelingEvolution.Observable
         private Predicate<T> _filter;
         private IComparer<T> _comparer;
 
+        // One at a time: reading the whole source, or applying one of its notices.
+        private readonly object _gate = new();
+        private List<T>? _read;   // the source as it was last read whole, until a notice says something newer
+
         /// <summary>
         /// Gets or sets the filter predicate. Setting a new value automatically calls <see cref="Merge"/> to update the view.
         /// A <c>null</c> value resets the filter to accept all items.
@@ -40,8 +44,11 @@ namespace ModelingEvolution.Observable
             get => this._filter;
             set
             {
-                this._filter = value == null ? (Predicate<T>)(x => true) : value;
-                this.Resort();
+                lock (this._gate)
+                {
+                    this._filter = value == null ? (Predicate<T>)(x => true) : value;
+                    this.Resort();
+                }
             }
         }
 
@@ -54,8 +61,11 @@ namespace ModelingEvolution.Observable
             get => this._comparer;
             set
             {
-                this._comparer = value;
-                this.Resort();
+                lock (this._gate)
+                {
+                    this._comparer = value;
+                    this.Resort();
+                }
             }
         }
 
@@ -97,7 +107,7 @@ namespace ModelingEvolution.Observable
                 this.Merge();
                 return;
             }
-            List<T> target = this._internal
+            List<T> target = this.ReadSource()
                 .Where<T>((Func<T, bool>)(x => this._filter(x)))
                 .OrderBy<T, T>(x => x, this._comparer)
                 .ToList<T>();
@@ -137,7 +147,7 @@ namespace ModelingEvolution.Observable
         {
             int index = 0;
             List<T>? tail = null;
-            foreach (T obj in (IEnumerable<T>)this._internal)
+            foreach (T obj in this.ReadSource())
             {
                 if (index < this._filtered.Count)
                 {
@@ -175,14 +185,33 @@ namespace ModelingEvolution.Observable
         {
             this._internal = src ?? (IList<T>)new ObservableCollection<T>();
             this._filtered = new ViewRows<T>();
-            this._filtered.InsertRange([.. this._internal]);
+            this._filter = (Predicate<T>)(x => true);
             if (!(this._internal is INotifyCollectionChanged collectionChanged))
                 throw new ArgumentException("Source collection must implement INotifyCollectionChanged");
-            collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.SourceCollectionChanged);
+            lock (this._gate)
+            {
+                // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
+                collectionChanged.CollectionChanged += new NotifyCollectionChangedEventHandler(this.SourceCollectionChanged);
+                this._filtered.InsertRange(this.ReadSource());
+            }
             this._filtered.CollectionChanged += new NotifyCollectionChangedEventHandler(this.ViewCollectionChanged);
             ((INotifyPropertyChanged)this._filtered).PropertyChanged += new PropertyChangedEventHandler(this.ViewPropertyChanged);
-            this._filter = (Predicate<T>)(x => true);
         }
+
+        private List<T> ReadSource() => this._read = [.. this._internal];
+
+        // A notice may come after the source was read with its change in it. An item replaced by itself says it changed inside: that is always news.
+        private bool IsRead(NotifyCollectionChangedEventArgs args)
+        {
+            if (this._read is not { } read || args.Action == NotifyCollectionChangedAction.Reset) return false;
+            if (args.Action == NotifyCollectionChangedAction.Replace
+                && args.OldItems!.Cast<T>().SequenceEqual(args.NewItems!.Cast<T>(), Identity)) return false;
+            return read.SequenceEqual(this._internal, Identity);
+        }
+
+        private static readonly IEqualityComparer<T> Identity = typeof(T).IsValueType
+            ? EqualityComparer<T>.Default
+            : (IEqualityComparer<T>)(object)ReferenceEqualityComparer.Instance;
 
         private void ViewPropertyChanged(object s, PropertyChangedEventArgs propertyChangedEventArgs)
         {
@@ -201,6 +230,16 @@ namespace ModelingEvolution.Observable
         }
 
         private void SourceCollectionChanged(object s, NotifyCollectionChangedEventArgs args)
+        {
+            lock (this._gate)
+            {
+                if (this.IsRead(args)) return;
+                this._read = null;
+                this.Apply(args);
+            }
+        }
+
+        private void Apply(NotifyCollectionChangedEventArgs args)
         {
             if (args.Action == NotifyCollectionChangedAction.Add)
             {
