@@ -188,12 +188,10 @@ namespace ModelingEvolution.Observable
             this._filter = x => true;
             if (!(this._internal is INotifyCollectionChanged collectionChanged))
                 throw new ArgumentException("Source collection must implement INotifyCollectionChanged");
-            lock (this._gate)
-            {
-                // Listens first and reads then: a change made in between is read, and its notice, which waits at the gate, is known.
-                collectionChanged.CollectionChanged += this.SourceCollectionChanged;
-                this._filtered.InsertRange(this.ReadSource());
-            }
+            // Listens first and reads then: a change made in between is read, and its notice, when it comes later, is known.
+            // It listens outside the gate: the source may tell its owner of a first listener, and the owner may change it there.
+            collectionChanged.CollectionChanged += this.SourceCollectionChanged;
+            lock (this._gate) this.Merge();
             this._filtered.CollectionChanged += this.ViewCollectionChanged;
             ((INotifyPropertyChanged)this._filtered).PropertyChanged += this.ViewPropertyChanged;
         }
