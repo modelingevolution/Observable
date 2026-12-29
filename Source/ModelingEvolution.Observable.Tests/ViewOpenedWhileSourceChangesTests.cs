@@ -39,8 +39,13 @@ public class ViewOpenedWhileSourceChangesTests
     [MemberData(nameof(Views))]
     public void The_view_has_every_item_once(string kind)
     {
-        int wrong = 0;
-        Exception? writerFailure = null;
+        int wrong = 0, thrown = 0;
+        Exception? first = null;
+        void Threw(Exception e)
+        {
+            Interlocked.Increment(ref thrown);
+            Interlocked.CompareExchange(ref first, e, null);
+        }
         for (int round = 0; round < Rounds; round++)
         {
             var source = new ObservableCollection<int>(Enumerable.Range(0, SourceSize));
@@ -49,21 +54,25 @@ public class ViewOpenedWhileSourceChangesTests
             // It writes until every view is open, so every view is opened while it writes. Each item comes once.
             var writer = new Thread(() =>
             {
-                try
+                for (int next = SourceSize; !Volatile.Read(ref opened); next++)
                 {
-                    for (int next = SourceSize; !Volatile.Read(ref opened); next++)
+                    try
                     {
                         source.Add(next);
                         source.RemoveAt(0);
-                        writing.Set();
                     }
+                    catch (Exception e) { Threw(e); }   // from a view that listens
+                    writing.Set();
                 }
-                catch (Exception e) { writerFailure = e; }
-                finally { writing.Set(); }
             });
             writer.Start();
             writing.Wait();
-            var views = Enumerable.Range(0, ViewsPerRound).Select(_ => Open(kind, source)).ToList();
+            var views = new List<(IDisposable View, Func<IEnumerable<int>> Shown)>();
+            for (int i = 0; i < ViewsPerRound; i++)
+            {
+                try { views.Add(Open(kind, source)); }
+                catch (Exception e) { Threw(e); }
+            }
             Volatile.Write(ref opened, true);
             writer.Join();
 
@@ -72,8 +81,8 @@ public class ViewOpenedWhileSourceChangesTests
             views.ForEach(view => view.View.Dispose());
         }
 
-        Assert.Null(writerFailure);
-        Assert.True(wrong == 0, $"{kind}: {wrong} of {Rounds * ViewsPerRound} views differ from their source");
+        Assert.True(wrong == 0 && thrown == 0,
+            $"{kind}: of {Rounds * ViewsPerRound} views {wrong} differ from their source; {thrown} exceptions, the first: {first}");
     }
 
     /// <summary>
